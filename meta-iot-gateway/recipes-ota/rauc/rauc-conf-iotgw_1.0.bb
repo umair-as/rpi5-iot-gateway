@@ -36,20 +36,17 @@ IOTGW_RAUC_ROOTFS_SLOT_TYPE = "raw"
 # image and the bundles it is paired with cannot disagree about the posture.
 
 # Bundle-signing PKI chain hygiene.
-# IOTGW_RAUC_KEYRING_CERTS: space-separated list of cert files installed
-#   into /etc/rauc/keyring.d/ and hashed via `openssl rehash`. When set, the
-#   [keyring] stanza renders as `directory=/etc/rauc/keyring.d/` so multiple
-#   trust anchors can be enumerated (e.g. dual-Root keyring or a transition
-#   window with legacy + new certs). When empty, the legacy single-cert form
-#   (path=/etc/rauc/ca.cert.pem) is used and the cert comes from
-#   RAUC_DEVICE_KEYRING / RAUC_CERT_FILE.
+# IOTGW_RAUC_KEYRING_CERTS: space-separated list of Root CA cert files
+#   installed into /etc/rauc/keyring.d/ and hashed via `openssl rehash`. The
+#   [keyring] stanza renders as `directory=/etc/rauc/keyring.d/` so several
+#   trust anchors (primary and backup Root) can be enumerated. Required: an
+#   empty list fails do_install, as the device would have no trust anchor.
 # IOTGW_RAUC_ALLOWED_SIGNER_CNS: semicolon-separated CN allowlist. Empty = no
-#   restriction (dev). Set on prod images to fence off legacy / dev leaves.
+#   restriction (dev). Set on prod images to fence off dev leaves.
 # IOTGW_RAUC_CHECK_PURPOSE: OpenSSL X.509 purpose enforced on the bundle signer
-#   chain (e.g. "codesign"). Empty disables the purpose check — required during
-#   the migration window when legacy signer certs do not carry an explicit
-#   codeSigning EKU. Enable at cutover when every signing leaf is chain-issued
-#   from a CA template that sets extendedKeyUsage = codeSigning.
+#   chain (e.g. "codesign"). Empty disables the purpose check. Enable when
+#   every signing leaf is issued from a CA template that sets
+#   extendedKeyUsage = codeSigning.
 IOTGW_RAUC_KEYRING_CERTS ?= ""
 IOTGW_RAUC_ALLOWED_SIGNER_CNS ?= ""
 IOTGW_RAUC_CHECK_PURPOSE ?= ""
@@ -81,19 +78,14 @@ do_install() {
         -e "s|@BUNDLE_FORMATS@|${IOTGW_RAUC_BUNDLE_FORMATS}|g" \
         ${UNPACKDIR}/iotgw-system.conf > ${D}${sysconfdir}/rauc/system.conf
 
-    # Keyring locator: directory mode when IOTGW_RAUC_KEYRING_CERTS is set,
-    # else legacy single-cert path mode. Steady state for prod is directory.
-    if [ -n "${IOTGW_RAUC_KEYRING_CERTS}" ]; then
-        sed -i "s|@RAUC_KEYRING_LOCATOR@|directory=/etc/rauc/keyring.d/|g" \
-            ${D}${sysconfdir}/rauc/system.conf
-    else
-        sed -i "s|@RAUC_KEYRING_LOCATOR@|path=/etc/rauc/ca.cert.pem|g" \
-            ${D}${sysconfdir}/rauc/system.conf
+    # Keyring locator: the Root CA certs are installed as a hashed directory.
+    if [ -z "${IOTGW_RAUC_KEYRING_CERTS}" ]; then
+        bbfatal "IOTGW_RAUC_KEYRING_CERTS is empty: list the RAUC Root CA cert(s) the device trusts in kas/local.yml (see docs/RAUC_PKI.md)."
     fi
+    sed -i "s|@RAUC_KEYRING_LOCATOR@|directory=/etc/rauc/keyring.d/|g" \
+        ${D}${sysconfdir}/rauc/system.conf
 
     # check-purpose: render only when non-empty; otherwise drop the token line.
-    # Empty default avoids breaking the migration window (legacy single-cert
-    # keyrings whose signer cert has no codeSigning EKU).
     if [ -n "${IOTGW_RAUC_CHECK_PURPOSE}" ]; then
         sed -i "s|@RAUC_CHECK_PURPOSE_STANZA@|check-purpose=${IOTGW_RAUC_CHECK_PURPOSE}|g" \
             ${D}${sysconfdir}/rauc/system.conf
@@ -140,36 +132,20 @@ do_install() {
         } >> ${D}${sysconfdir}/rauc/system.conf
     fi
 
-    # Device keyring deployment.
-    # Directory mode: install each cert from IOTGW_RAUC_KEYRING_CERTS into
-    # /etc/rauc/keyring.d/ and produce OpenSSL hash-dir entries via `openssl rehash`.
-    # Path mode: install a single cert as /etc/rauc/ca.cert.pem (legacy / M1).
-    if [ -n "${IOTGW_RAUC_KEYRING_CERTS}" ]; then
-        install -d ${D}${sysconfdir}/rauc/keyring.d
-        for cert in ${IOTGW_RAUC_KEYRING_CERTS}; do
-            if [ ! -f "$cert" ]; then
-                bbfatal "Keyring directory entry not found: $cert"
-            fi
-            install -m 0644 "$cert" ${D}${sysconfdir}/rauc/keyring.d/
-        done
-        if ! command -v openssl >/dev/null 2>&1; then
-            bbfatal "openssl required on the build host to rehash /etc/rauc/keyring.d/."
+    # Device keyring deployment: install each cert from IOTGW_RAUC_KEYRING_CERTS
+    # into /etc/rauc/keyring.d/ and produce OpenSSL hash-dir entries via
+    # `openssl rehash`.
+    install -d ${D}${sysconfdir}/rauc/keyring.d
+    for cert in ${IOTGW_RAUC_KEYRING_CERTS}; do
+        if [ ! -f "$cert" ]; then
+            bbfatal "Keyring directory entry not found: $cert"
         fi
-        openssl rehash ${D}${sysconfdir}/rauc/keyring.d/ >/dev/null
-    else
-        # Prefer RAUC_DEVICE_KEYRING; fallback to RAUC_CERT_FILE (dev setups often reuse it).
-        keyring="${RAUC_DEVICE_KEYRING}"
-        if [ -z "$keyring" ]; then
-            keyring="${RAUC_CERT_FILE}"
-        fi
-        if [ -z "$keyring" ]; then
-            bbfatal "Neither RAUC_DEVICE_KEYRING nor RAUC_CERT_FILE is set. Configure in kas/local.yml."
-        fi
-        if [ ! -f "$keyring" ]; then
-            bbfatal "Keyring file not found: $keyring"
-        fi
-        install -m 0644 "$keyring" ${D}${sysconfdir}/rauc/ca.cert.pem
+        install -m 0644 "$cert" ${D}${sysconfdir}/rauc/keyring.d/
+    done
+    if ! command -v openssl >/dev/null 2>&1; then
+        bbfatal "openssl required on the build host to rehash /etc/rauc/keyring.d/."
     fi
+    openssl rehash ${D}${sysconfdir}/rauc/keyring.d/ >/dev/null
 }
 
 do_install[vardeps] += "IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE IOTGW_RAUC_ENCRYPTION_KEY IOTGW_RAUC_ENCRYPTION_CERT IOTGW_RAUC_BUNDLE_FORMATS"
@@ -180,7 +156,6 @@ do_install[vardeps] += "IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE IOTGW_RAUC_ENCRYPTION
 IOTGW_RAUC_BUNDLE_FORMATS ?= "${@'verity crypt' if d.getVar('IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE') == 'crypt' else 'verity'}"
 
 FILES:${PN} = "${sysconfdir}/rauc/system.conf \
-               ${sysconfdir}/rauc/ca.cert.pem \
                ${sysconfdir}/rauc/keyring.d \
                ${sysconfdir}/rauc/keyring.d/*"
 

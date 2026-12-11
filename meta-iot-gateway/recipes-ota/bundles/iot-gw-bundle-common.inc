@@ -93,10 +93,9 @@ SRC_URI:append = " \
     file://${IOTGW_RAUC_BOOTFILES_HOOK_FILE};mode=0755 \
 "
 
-# Key and cert paths must be provided via local.conf or kas/local.yml
-# Example in kas/local.yml.example:
-#   RAUC_KEY_FILE = "${IOTGW_RAUC_KEY_DIR}/dev-key.pem"
-#   RAUC_CERT_FILE = "${IOTGW_RAUC_KEY_DIR}/dev-cert.pem"
+# Signing leaf, intermediate and build-host trust anchor are provided via
+# kas/local.yml (RAUC_KEY_FILE, RAUC_CERT_FILE, BUNDLE_ARGS --intermediate=,
+# RAUC_KEYRING_FILE); see kas/local.yml.example and docs/RAUC_PKI.md.
 
 # Output name
 BUNDLE_BASENAME = "${BUNDLE_IMAGE}-bundle"
@@ -156,15 +155,8 @@ do_bundle:append() {
     fi
     keyring="${RAUC_KEYRING_FILE}"
     if [ -z "${keyring}" ] || [ ! -f "${keyring}" ]; then
-        if [ -n "${RAUC_DEVICE_KEYRING}" ] && [ -f "${RAUC_DEVICE_KEYRING}" ]; then
-            keyring="${RAUC_DEVICE_KEYRING}"
-        elif [ -n "${RAUC_CERT_FILE}" ] && [ -f "${RAUC_CERT_FILE}" ]; then
-            keyring="${RAUC_CERT_FILE}"
-        fi
-    fi
-    if [ -z "${keyring}" ] || [ ! -f "${keyring}" ]; then
         rm -f ${B}/bundle.raucb
-        bbfatal "No usable RAUC keyring file found for encrypted bundle workflow (tried RAUC_KEYRING_FILE='${RAUC_KEYRING_FILE}', RAUC_DEVICE_KEYRING='${RAUC_DEVICE_KEYRING}', RAUC_CERT_FILE='${RAUC_CERT_FILE}')"
+        bbfatal "RAUC_KEYRING_FILE='${RAUC_KEYRING_FILE}' is not a readable file. Set it to the RAUC Root CA cert the signing chain anchors on (see docs/RAUC_PKI.md)."
     fi
 
     if ! ${STAGING_BINDIR_NATIVE}/rauc encrypt \
@@ -179,7 +171,7 @@ do_bundle:append() {
     mv -f ${B}/bundle-encrypted.raucb ${B}/bundle.raucb
 }
 
-do_bundle[vardeps] += "IOTGW_ENABLE_RAUC_BUNDLE_ENCRYPTION IOTGW_RAUC_BUNDLE_ENCRYPT_RECIPIENTS RAUC_BUNDLE_FORMAT RAUC_ENCRYPT_CRYPT_BUNDLE RAUC_KEYRING_FILE RAUC_DEVICE_KEYRING RAUC_CERT_FILE"
+do_bundle[vardeps] += "IOTGW_ENABLE_RAUC_BUNDLE_ENCRYPTION IOTGW_RAUC_BUNDLE_ENCRYPT_RECIPIENTS RAUC_BUNDLE_FORMAT RAUC_ENCRYPT_CRYPT_BUNDLE RAUC_KEYRING_FILE"
 
 # ...and the recipient certificate's CONTENT, not just the path to it.
 #
