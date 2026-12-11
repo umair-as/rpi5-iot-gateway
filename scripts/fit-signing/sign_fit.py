@@ -3,7 +3,6 @@
 
 Subcommands:
     sign-fit         Sign a raw fitImage in place.
-    sign-bootfiles   Sign the fitImage inside a bootfiles-fit.tar.gz archive.
     verify           fit_check_sign cryptographic verify against a DTB.
     print-profile    Print a resolved profile (diagnostic; no signing).
 
@@ -39,7 +38,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.parse
 from typing import Optional, Sequence
@@ -84,19 +82,6 @@ def _reexec_under_repo_venv() -> None:
 log = logging.getLogger("sign_fit")
 
 DEFAULT_PROFILE_CONFIG = SCRIPT_DIR / "fit-signing-profiles.yml"
-DEFAULT_BOOTFILES_ARCHIVE = pathlib.Path(
-    "build/tmp/deploy/images/raspberrypi5/bootfiles-fit.tar.gz"
-)
-
-
-def resolve_bootfiles_archive() -> pathlib.Path:
-    """Locate the deploy bootfiles archive, tolerant of the TMPDIR name
-    (`tmp` vs `tmp-glibc`) and the machine subdir. Falls back to the literal
-    default when nothing matches (so the error message names a concrete path)."""
-    matches = sorted(
-        pathlib.Path("build").glob("tmp*/deploy/images/*/bootfiles-fit.tar.gz")
-    )
-    return matches[0] if matches else DEFAULT_BOOTFILES_ARCHIVE
 
 
 class SignFitError(Exception):
@@ -125,6 +110,16 @@ def _import_yaml():
 # ---------------------------------------------------------------------------
 
 
+def display_engine_conf(path: pathlib.Path) -> str:
+    """engine_conf for summaries and provenance: repo-relative when it lies
+    under the repo, so no host-specific checkout path is recorded. The
+    resolved path stays in Profile.engine_conf for OPENSSL_CONF."""
+    path = pathlib.Path(path)
+    if path.is_absolute() and path.is_relative_to(REPO_ROOT):
+        return str(path.relative_to(REPO_ROOT))
+    return str(path)
+
+
 @dataclasses.dataclass(frozen=True)
 class Profile:
     name: str
@@ -145,8 +140,10 @@ class Profile:
     @classmethod
     def from_dict(cls, name: str, d: dict, *, engine_conf_override: Optional[pathlib.Path] = None) -> "Profile":
         try:
-            engine_conf = engine_conf_override or pathlib.Path(
-                os.path.expanduser(d["engine_conf"])
+            # A relative engine_conf in a profile file is repo-relative
+            # (keys/dev/...), not relative to wherever the tool is run from.
+            engine_conf = engine_conf_override or (
+                REPO_ROOT / pathlib.Path(os.path.expanduser(d["engine_conf"]))
             )
             return cls(
                 name=name,
@@ -276,19 +273,21 @@ def build_profile(
 
 
 def validate_profile(profile: Profile, *, require_engine_conf: bool = True) -> None:
-    # Discourage inline PIN material loudly. engine_pkcs11 prompts for the PIN
-    # interactively on /dev/tty, so an inline pin-value=/pin-source= is not
-    # needed for operator signing — the strongest posture is to keep it out of
-    # the configured URI. We warn rather than hard-error because the SoftHSM
-    # test harness legitimately runs non-interactively and must supply the PIN
-    # inline; the redaction choke point (Profile.redacted_uri) is the
-    # defense-in-depth that keeps such a PIN out of every log/summary/provenance
-    # emission.
+    # Discourage inline PIN material loudly. The URI is passed to mkimage as
+    # `-k <uri>`, so a pin-value= is readable by any local user from
+    # /proc/<pid>/cmdline while signing, whatever this tool redacts from its
+    # own output. engine_pkcs11 prompts for the PIN on /dev/tty, and a
+    # non-interactive signer (the SoftHSM tests) sets `PIN = ...` in the
+    # engine section of engine_conf, which keeps it out of every argv. We
+    # warn rather than hard-error so existing operator profiles keep working;
+    # Profile.redacted_uri still keeps the PIN out of logs and provenance.
     if _INLINE_PIN_RE.search(profile.uri):
         log.warning(
-            "PKCS#11 URI carries an inline PIN (pin-value=/pin-source=); this "
-            "is redacted from all output but is discouraged. Prefer omitting it "
-            "and entering the PIN interactively when engine_pkcs11 prompts."
+            "PKCS#11 URI carries an inline PIN (pin-value=/pin-source=); it is "
+            "redacted from this tool's output but a pin-value= is visible in "
+            "mkimage's argv while signing. Omit it and enter the PIN when "
+            "engine_pkcs11 prompts, or for non-interactive signing set "
+            "`PIN = <pin>` in the pkcs11 engine section of engine_conf."
         )
     if "object=" not in profile.uri:
         raise SignFitError(
@@ -403,21 +402,23 @@ def find_fit_check_sign(cli_path: Optional[str]) -> str:
 
     # Project-local discovery: the build sysroot installs fit_check_sign
     # via meta-iot-gateway's u-boot-tools_%.bbappend. Walk the most
-    # common project-build paths.
-    project_root = pathlib.Path.cwd()
+    # common project-build paths under KAS_BUILD_DIR (as the Makefile and
+    # scripts/env.sh set it); a relative one, like the default `build`, is
+    # repo-relative rather than cwd-relative.
+    build_dir = REPO_ROOT / (os.environ.get("KAS_BUILD_DIR", "").strip() or "build")
     candidates: list[pathlib.Path] = []
     candidates.extend(
         sorted(
-            project_root.glob(
-                "build/tmp*/work/x86_64-linux/u-boot-tools-native/*/"
+            build_dir.glob(
+                "tmp*/work/x86_64-linux/u-boot-tools-native/*/"
                 "recipe-sysroot-native/usr/bin/fit_check_sign"
             )
         )
     )
     candidates.extend(
         sorted(
-            project_root.glob(
-                "build/tmp*/sysroots-components/x86_64/u-boot-tools-native/"
+            build_dir.glob(
+                "tmp*/sysroots-components/x86_64/u-boot-tools-native/"
                 "usr/bin/fit_check_sign"
             )
         )
@@ -425,7 +426,7 @@ def find_fit_check_sign(cli_path: Optional[str]) -> str:
     # The target u-boot recipe builds the same host tools; often the only copy
     # left when u-boot-tools-native was never built or was rm_work'd.
     candidates.extend(
-        sorted(project_root.glob("build/tmp*/work/*/u-boot/*/build/tools/fit_check_sign"))
+        sorted(build_dir.glob("tmp*/work/*/u-boot/*/build/tools/fit_check_sign"))
     )
     for c in candidates:
         if c.is_file():
@@ -601,14 +602,21 @@ def sign_fit_file(
     rewrite_only: bool,
     verbose: bool,
 ) -> dict:
-    """Top-level: backup, rewrite hints, sign, optional verify. Returns summary dict."""
+    """Top-level: rewrite hints, sign, optional verify. Returns summary dict.
+
+    All work happens on a temporary copy beside the target; the target is
+    replaced only once every step has succeeded, so any failure or interrupt
+    leaves it byte-identical.
+    """
     if not fit.is_file():
         raise SignFitError(f"fitImage not found: {fit}")
     if not os.access(fit, os.W_OK):
         raise SignFitError(f"fitImage not writable: {fit}")
-    fit_dir = fit.parent
+    # A symlinked FIT is updated at its target and the link is kept.
+    target = fit.resolve()
+    fit_dir = target.parent
     if not os.access(fit_dir, os.W_OK):
-        raise SignFitError(f"cannot write backup next to {fit} (directory not writable)")
+        raise SignFitError(f"cannot write temporary copy next to {fit} (directory not writable)")
 
     # Tool presence checks for the planned operation set.
     for tool in ("fdtget", "fdtput", "mkimage"):
@@ -616,21 +624,20 @@ def sign_fit_file(
     if not rewrite_only or verify:
         require_tool("dumpimage")
 
-    backup = fit.with_suffix(fit.suffix + ".bak")
-    shutil.copy2(fit, backup)
-    # The rewrite edits the file node by node, so from here on the FIT may
-    # differ from the backup on any failure, including one partway through:
-    # every failure restores.
-    keep_backup = False
+    work = None
     try:
-        total_sigs = _rewrite_key_name_hints(fit, profile.key_name_hint)
+        fd, tmp_name = tempfile.mkstemp(dir=fit_dir, prefix=f".{target.name}.", suffix=".tmp")
+        os.close(fd)
+        work = pathlib.Path(tmp_name)
+        shutil.copy2(target, work)
+        total_sigs = _rewrite_key_name_hints(work, profile.key_name_hint)
 
         verify_result = "skipped"
         if rewrite_only:
             log.info("rewrite-only: FIT key-name-hint rewritten in place; skipping mkimage")
             mode = "rewrite-only (FIT mutated, mkimage skipped)"
         else:
-            sig_written = _run_mkimage_sign(fit, profile, verbose=verbose)
+            sig_written = _run_mkimage_sign(work, profile, verbose=verbose)
             # Always require every signature node to be signed, not just one.
             # mkimage can sign a subset of a multi-configuration FIT and still
             # exit 0; without this check a partially-signed FIT ships and fails
@@ -643,261 +650,28 @@ def sign_fit_file(
                 )
             mode = "signed via engine_pkcs11"
             if verify:
-                verify_result = _structural_verify(fit, profile, total_sigs)
+                verify_result = _structural_verify(work, profile, total_sigs)
 
-        return {
+        summary = {
             "fit": str(fit),
             "key_name_hint": profile.key_name_hint,
             "uri": redact_pkcs11_uri(profile.uri),
-            "engine_conf": str(profile.engine_conf),
+            "engine_conf": display_engine_conf(profile.engine_conf),
             "signer_alias": profile.signer_alias or "",
             "pkcs11_module": profile.pkcs11_module or "",
-            "configurations": len(_list_subnodes(fit, "/configurations")),
+            "configurations": len(_list_subnodes(work, "/configurations")),
             "signature_nodes": total_sigs,
             "mode": mode,
             "verify": verify_result,
         }
-    except Exception:
-        if backup.is_file():
-            try:
-                shutil.copy2(backup, fit)
-                log.warning("restored %s from %s after failure", fit, backup)
-            except Exception as restore_err:
-                keep_backup = True
-                log.error(
-                    "FAILED to restore %s from %s — backup kept, inspect manually: %s",
-                    fit,
-                    backup,
-                    restore_err,
-                )
+        # Atomic publish; it replaces the inode, so hardlinks to the FIT detach.
+        # The replaced file is owned by the signing user.
+        os.replace(work, target)
+        return summary
+    except BaseException:
+        if work is not None:
+            work.unlink(missing_ok=True)
         raise
-    finally:
-        if not keep_backup:
-            backup.unlink(missing_ok=True)
-
-
-# ---------------------------------------------------------------------------
-# bootfiles-fit.tar.gz handling
-# ---------------------------------------------------------------------------
-
-
-def _sha256(p: pathlib.Path) -> str:
-    import hashlib
-
-    h = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _detect_trust_profile_from_dtb(dtb_path: pathlib.Path) -> Optional[str]:
-    """Return 'release-trust' or 'dev' by inspecting /signature in the DTB.
-
-    Release-trust = exactly one ``key-*`` subnode and no ``required-mode``
-    property. Anything else (multiple keys, or required-mode set) is treated
-    as dev / dual-trust. Returns None on any introspection failure so the
-    caller can fall back to a profile-agnostic hint.
-    """
-    fdtget = shutil.which("fdtget")
-    if not fdtget or not dtb_path.is_file():
-        return None
-    try:
-        subnodes = subprocess.run(
-            [fdtget, "-l", str(dtb_path), "/signature"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if subnodes.returncode != 0:
-            return None
-        key_subnodes = [s for s in subnodes.stdout.split() if s.startswith("key-")]
-        props = subprocess.run(
-            [fdtget, "-p", str(dtb_path), "/signature"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if props.returncode != 0:
-            return None
-        has_required_mode = "required-mode" in props.stdout.split()
-        if len(key_subnodes) == 1 and not has_required_mode:
-            return "release-trust"
-        return "dev"
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def _peek_inner_fit_algo_status(
-    archive: pathlib.Path, key_name_hint: str
-) -> tuple[int, int]:
-    """Return (total_algo_lines, matching_count) without mutating the archive.
-
-    Matches signature nodes by the key-name-hint suffix, not a hardcoded algo,
-    so a non-sha256/non-rsa2048 profile still detects an already-signed FIT.
-    """
-    dumpimage = require_tool("dumpimage")
-    with tempfile.TemporaryDirectory(prefix="sign-bootfiles-peek-") as td:
-        try:
-            with tarfile.open(archive, "r:gz") as tf:
-                try:
-                    # `filter='data'` rejects absolute paths, .. traversal,
-                    # special files, etc. — Python 3.12+ tarfile safety
-                    # default (PEP 706).
-                    tf.extract("./fitImage", td, filter="data")
-                except KeyError:
-                    return (0, 0)
-        except tarfile.TarError:
-            return (0, 0)
-        fit_path = pathlib.Path(td) / "fitImage"
-        if not fit_path.is_file():
-            return (0, 0)
-        result = subprocess.run(
-            [dumpimage, "-l", str(fit_path)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            return (0, 0)
-        algo_lines = [l for l in result.stdout.splitlines() if "Sign algo:" in l]
-        expected_key = f":{key_name_hint}"
-        return (len(algo_lines), sum(1 for l in algo_lines if l.rstrip().endswith(expected_key)))
-
-
-def sign_bootfiles_archive(
-    archive: pathlib.Path,
-    profile: Profile,
-    *,
-    force: bool,
-    verify: bool,
-    verbose: bool,
-) -> dict:
-    """Extract → sign inner FIT → repack."""
-    if not archive.is_file():
-        raise SignFitError(f"archive not found: {archive}")
-    if not os.access(archive, os.W_OK):
-        raise SignFitError(f"archive not writable: {archive}")
-    archive = archive.resolve()
-    archive_dir = archive.parent
-    if not os.access(archive_dir, os.W_OK):
-        raise SignFitError(f"archive directory not writable: {archive_dir}")
-
-    require_tool("tar")
-    require_tool("dumpimage")
-
-    pre_sha = _sha256(archive)
-    log.info("archive: %s", archive)
-    log.info("pre  sha256: %s", pre_sha)
-
-    if not force:
-        total, match = _peek_inner_fit_algo_status(archive, profile.key_name_hint)
-        if total > 0 and match == total:
-            log.info(
-                "all %d signature node(s) in inner FIT already signed by key %r; "
-                "skipping (use --force to re-sign)",
-                total,
-                profile.key_name_hint,
-            )
-            return {
-                "archive": str(archive),
-                "pre_sha": pre_sha,
-                "post_sha": pre_sha,
-                "inner_fit_key": profile.key_name_hint,
-                "inner_fit_total": total,
-                "mode": "skipped (already labelled)",
-                "profile": profile.name,
-                "signer_alias": profile.signer_alias or "",
-            }
-        if total > 0 and 0 < match < total:
-            log.info(
-                "inner FIT is partially signed (%d of %d match key %r); "
-                "proceeding to re-sign all",
-                match,
-                total,
-                profile.key_name_hint,
-            )
-
-    backup = archive.with_suffix(archive.suffix + ".bak")
-    shutil.copy2(archive, backup)
-    mutated = False
-    keep_backup = False
-    tmpdir = tempfile.mkdtemp(prefix="sign-bootfiles.")
-    try:
-        log.info("extracting into %s", tmpdir)
-        with tarfile.open(archive, "r:gz") as tf:
-            # `filter='data'` is PEP 706's safe default: rejects
-            # absolute paths, parent-dir traversal, devices, setuid,
-            # symlinks pointing outside the destination. The bootfiles
-            # archive is Yocto-produced and trusted, but the filter
-            # costs nothing and protects against future supply-chain
-            # surprises.
-            tf.extractall(tmpdir, filter="data")
-        extracted_fit = pathlib.Path(tmpdir) / "fitImage"
-        if not extracted_fit.is_file():
-            raise SignFitError(f"fitImage not found in archive (looked at {extracted_fit})")
-
-        # Record which kas trust profile the control DTB carries in the
-        # summary and provenance. Non-fatal: detection needs a DTB in the
-        # archive and fdtget on the host.
-        dtbs = list(pathlib.Path(tmpdir).glob("*.dtb"))
-        trust_profile = _detect_trust_profile_from_dtb(dtbs[0]) if dtbs else None
-
-        log.info("invoking signing on extracted fitImage")
-        mutated = True
-        sign_fit_file(
-            extracted_fit,
-            profile,
-            verify=verify,
-            rewrite_only=False,
-            verbose=verbose,
-        )
-
-        log.info("repacking %s", archive)
-        new_archive = archive.with_suffix(archive.suffix + ".new")
-        # Match the original layout (entries start with `./`).
-        with tarfile.open(new_archive, "w:gz") as tf:
-            for entry in sorted(pathlib.Path(tmpdir).iterdir()):
-                tf.add(entry, arcname=f"./{entry.name}")
-        new_archive.replace(archive)
-
-        post_sha = _sha256(archive)
-        log.info("post sha256: %s", post_sha)
-        if pre_sha == post_sha:
-            raise SignFitError(
-                "archive SHA unchanged after repack — signing likely no-op'd"
-            )
-
-        return {
-            "archive": str(archive),
-            "pre_sha": pre_sha,
-            "post_sha": post_sha,
-            "inner_fit_key": profile.key_name_hint,
-            "mode": "signed",
-            "trust_profile": trust_profile,
-            "profile": profile.name,
-            "key_name_hint": profile.key_name_hint,
-            "uri": redact_pkcs11_uri(profile.uri),
-            "signer_alias": profile.signer_alias or "",
-            "pkcs11_module": profile.pkcs11_module or "",
-        }
-    except Exception:
-        if mutated and backup.is_file():
-            try:
-                shutil.copy2(backup, archive)
-                log.warning("restored %s from %s after failure", archive, backup)
-            except Exception as restore_err:
-                keep_backup = True
-                log.error(
-                    "FAILED to restore %s from %s — backup kept, inspect manually: %s",
-                    archive,
-                    backup,
-                    restore_err,
-                )
-        raise
-    finally:
-        if not keep_backup:
-            backup.unlink(missing_ok=True)
-        shutil.rmtree(tmpdir, ignore_errors=True)
 
 
 # ---------------------------------------------------------------------------
@@ -964,7 +738,7 @@ def _write_provenance(path: Optional[str], *, command: str, profile: Profile, su
         "key": {
             "key_name_hint": profile.key_name_hint,
             "uri": redact_pkcs11_uri(profile.uri),
-            "engine_conf": str(profile.engine_conf),
+            "engine_conf": display_engine_conf(profile.engine_conf),
             "pkcs11_module": profile.pkcs11_module or "",
         },
         "result": summary,
@@ -1010,42 +784,6 @@ def cmd_sign_fit(args: argparse.Namespace) -> int:
         summary["pkcs11_preflight"] = preflight
     _write_provenance(args.provenance, command="sign-fit", profile=profile, summary=summary)
     _print_summary("sign-fit summary", summary)
-    return 0
-
-
-def cmd_sign_bootfiles(args: argparse.Namespace) -> int:
-    config_path = resolve_profile_config(args.profile_config)
-    profile = build_profile(
-        name=args.profile,
-        config_path=config_path,
-        key_name_hint_override=args.key_name_hint,
-        uri_override=args.uri,
-        engine_conf_override=args.engine_conf,
-        pkcs11_module_override=args.pkcs11_module,
-        signer_alias_override=args.signer_alias,
-        key_label_legacy=args.key_label,
-    )
-    validate_profile(profile, require_engine_conf=True)
-    preflight = _maybe_preflight(args, profile)
-    archive = pathlib.Path(args.archive) if args.archive else resolve_bootfiles_archive()
-    summary = sign_bootfiles_archive(
-        archive,
-        profile,
-        force=args.force,
-        verify=args.verify,
-        verbose=args.verbose,
-    )
-    if preflight:
-        summary["pkcs11_preflight"] = preflight
-    _write_provenance(args.provenance, command="sign-bootfiles", profile=profile, summary=summary)
-    _print_summary("sign-bootfiles summary", summary)
-    if "post_sha" in summary and summary["post_sha"] != summary["pre_sha"]:
-        sys.stdout.write(
-            "\nNote: no bundle install hook boots this generic FIT. A bootable\n"
-            "release bundle needs its dm-verity slot FITs re-signed instead:\n"
-            "  make sign-slot-fits-yk\n"
-            "  make bundle IMAGE=prod\n"
-        )
     return 0
 
 
@@ -1231,39 +969,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write a redacted JSON signing-result document to this path.",
     )
     sp_sign.set_defaults(func=cmd_sign_fit)
-
-    sp_arch = sub.add_parser(
-        "sign-bootfiles",
-        help="Sign the fitImage inside a bootfiles-fit.tar.gz archive.",
-    )
-    _add_profile_args(sp_arch)
-    sp_arch.add_argument(
-        "--archive",
-        help=f"Path to bootfiles-fit.tar.gz. Default: {DEFAULT_BOOTFILES_ARCHIVE}",
-    )
-    sp_arch.add_argument(
-        "--force",
-        action="store_true",
-        help="Re-sign even when the inner FIT already advertises the expected algo.",
-    )
-    sp_arch.add_argument("--verify", action="store_true", help="Structural verify after signing.")
-    sp_arch.add_argument("--verbose", action="store_true", help="Forward mkimage stdout.")
-    sp_arch.add_argument(
-        "--pkcs11-preflight",
-        action="store_true",
-        help="Run pkcs11-tool --list-slots for the configured --pkcs11-module before signing.",
-    )
-    sp_arch.add_argument(
-        "--pkcs11-timeout",
-        type=float,
-        default=PKCS11_PREFLIGHT_TIMEOUT_DEFAULT,
-        help=f"Timeout (seconds) for the --pkcs11-preflight slot enumeration. Default: {PKCS11_PREFLIGHT_TIMEOUT_DEFAULT:g}.",
-    )
-    sp_arch.add_argument(
-        "--provenance",
-        help="Write a redacted JSON signing-result document to this path.",
-    )
-    sp_arch.set_defaults(func=cmd_sign_bootfiles)
 
     slot_fits = _import_slot_fits()
 

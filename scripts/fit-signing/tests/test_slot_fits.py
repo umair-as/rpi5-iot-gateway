@@ -11,18 +11,23 @@ drives the CLI against the SoftHSM token.
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import json
+import os
 import pathlib
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 import pytest
 
-from conftest import _find_fit_check_sign, run_sign_fit
+from conftest import REPO_ROOT, require_uboot_tool, run_sign_fit, skip_or_fail_missing
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "meta-iot-gateway" / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "meta-iot-gateway" / "scripts"))
 import slot_fits  # noqa: E402
 
 IMAGE = "test-image-machine.rootfs"
@@ -30,23 +35,12 @@ DEVICES = {"A": "/dev/mmcblk0p3", "B": "/dev/mmcblk0p4"}
 BLOCK = 4096
 DATA_BLOCKS = 256
 
-pytestmark = pytest.mark.skipif(
-    any(shutil.which(t) is None for t in ("mkimage", "dumpimage", "dtc", "fdtget", "fdtput",
-                                         "veritysetup", "mkfs.ext4", "openssl")),
-    reason="needs mkimage/dumpimage/dtc/fdtget/fdtput/veritysetup/mkfs.ext4/openssl",
-)
+BENCH_TOOLS = ("mkimage", "dumpimage", "dtc", "fdtget", "fdtput", "veritysetup",
+               "mkfs.ext4", "openssl")
 
 
 def run(cmd, **kw):
     return subprocess.run([str(c) for c in cmd], check=True, capture_output=True, text=True, **kw)
-
-
-@pytest.fixture
-def checker() -> str:
-    tool = _find_fit_check_sign()
-    if tool is None:
-        pytest.skip("fit_check_sign not found on host or in the build tree")
-    return tool
 
 
 # ------------------------------------------------------------------ builders
@@ -89,13 +83,14 @@ def bootargs(slot: str, params: dict, device: str = None, table: str = None,
 
 
 def make_fit(work: pathlib.Path, out: pathlib.Path, args: str, keydir: pathlib.Path,
-             key: str, anchor: pathlib.Path = None, two_configs: bool = False) -> None:
+             key: str, anchor: pathlib.Path = None, two_configs: bool = False,
+             sign_images: str = '"kernel", "fdt"') -> None:
     (work / "chosen.dts").write_text('/dts-v1/;\n/ { compatible = "test"; chosen { }; };\n')
     run(["dtc", "-I", "dts", "-O", "dtb", "-o", work / "slot.dtb", work / "chosen.dts"])
     run(["fdtput", "-t", "s", work / "slot.dtb", "/chosen", "bootargs", args])
     (work / "kernel.bin").write_bytes(b"\x00KERNEL" * 512)
     sig = (f'signature-1 {{ algo = "sha256,rsa2048"; key-name-hint = "{key}"; '
-           f'sign-images = "kernel", "fdt"; }};')
+           f'sign-images = {sign_images}; }};')
     confs = f'conf-1 {{ kernel = "kernel-1"; fdt = "fdt-1"; {sig} }};'
     if two_configs:
         confs += f' conf-2 {{ kernel = "kernel-1"; fdt = "fdt-1"; {sig} }};'
@@ -142,6 +137,11 @@ def make_archive(path: pathlib.Path, anchor: pathlib.Path) -> pathlib.Path:
 @pytest.fixture
 def bench(tmp_path):
     """deploy/ with a good file-signed pair, keys dev + prof, and helpers."""
+    missing = [t for t in BENCH_TOOLS if shutil.which(t) is None]
+    if missing:
+        skip_or_fail_missing(
+            missing, "install cryptsetup, e2fsprogs, device-tree-compiler, u-boot-tools, openssl"
+        )
     keydir = tmp_path / "keys"
     make_key(keydir, "dev")
     make_key(keydir, "prof")
@@ -448,3 +448,369 @@ def test_partial_backup_failure_leaves_both_fits_untouched(bench, checker, monke
         do_sign(bench, checker, prof_signer(bench, signed))
     assert signed == []
     assert [f.read_bytes() for f in fits] == original
+
+
+def _pair(tmp_path):
+    work, deploy = tmp_path / "work", tmp_path / "deploy"
+    work.mkdir()
+    deploy.mkdir()
+    fits = {s: deploy / f"{IMAGE}.fitImage-{s.lower()}" for s in "AB"}
+    backups = {s: work / f"{f.name}.orig" for s, f in fits.items()}
+    for s in "AB":
+        backups[s].write_bytes(b"original " + s.encode())
+        fits[s].write_bytes(b"signed " + s.encode())
+    return fits, backups
+
+
+def test_failed_restore_of_one_slot_still_restores_the_other(tmp_path, monkeypatch, capsys):
+    fits, backups = _pair(tmp_path)
+    real_copy2 = shutil.copy2
+
+    def copy2_failing_a(src, dst, *a, **kw):
+        if pathlib.Path(dst) == fits["A"]:
+            raise OSError("disk full")
+        return real_copy2(src, dst, *a, **kw)
+
+    monkeypatch.setattr(slot_fits.shutil, "copy2", copy2_failing_a)
+    failed, interrupt = slot_fits._restore(backups, fits)
+    assert failed == {"A": backups["A"]} and interrupt is None
+    assert fits["B"].read_bytes() == b"original B"
+    assert "slot A: could not restore" in capsys.readouterr().err
+
+    slot_fits._rescue(failed, fits)
+    kept = fits["A"].with_name(fits["A"].name + ".orig")
+    assert kept.read_bytes() == b"original A"
+    assert str(kept) in capsys.readouterr().err
+    assert not fits["B"].with_name(fits["B"].name + ".orig").exists()
+
+
+def test_rescue_reports_a_lost_original(tmp_path, monkeypatch, capsys):
+    fits, backups = _pair(tmp_path)
+
+    def copyfileobj_failing(src, dst, *a, **kw):
+        dst.write(b"partial")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(slot_fits.shutil, "copyfileobj", copyfileobj_failing)
+    assert slot_fits._rescue({"A": backups["A"]}, fits) == ({"A": backups["A"]}, None)
+    assert "could not be copied out" in capsys.readouterr().err
+    assert not fits["A"].with_name(fits["A"].name + ".orig").exists()
+
+
+class BrokenStderr:
+    def write(self, s):
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+    def flush(self):
+        raise BrokenPipeError(errno.EPIPE, "Broken pipe")
+
+
+def test_restore_survives_a_broken_stderr(tmp_path, monkeypatch):
+    fits, backups = _pair(tmp_path)
+    real_copy2 = shutil.copy2
+
+    def copy2_failing_a(src, dst, *a, **kw):
+        if pathlib.Path(dst) == fits["A"]:
+            raise OSError("disk full")
+        return real_copy2(src, dst, *a, **kw)
+
+    monkeypatch.setattr(slot_fits.shutil, "copy2", copy2_failing_a)
+    monkeypatch.setattr(sys, "stderr", BrokenStderr())
+    failed, interrupt = slot_fits._restore(backups, fits)
+    assert failed == {"A": backups["A"]} and interrupt is None
+    assert fits["B"].read_bytes() == b"original B"
+
+
+def test_restore_records_a_non_os_error_without_raising_it(tmp_path, monkeypatch):
+    fits, backups = _pair(tmp_path)
+    real_copy2 = shutil.copy2
+
+    def copy2_failing_a(src, dst, *a, **kw):
+        if pathlib.Path(dst) == fits["A"]:
+            raise ValueError("odd")
+        return real_copy2(src, dst, *a, **kw)
+
+    monkeypatch.setattr(slot_fits.shutil, "copy2", copy2_failing_a)
+    failed, interrupt = slot_fits._restore(backups, fits)
+    assert failed == {"A": backups["A"]} and interrupt is None
+    assert fits["B"].read_bytes() == b"original B"
+
+
+def test_rescue_interrupted_mid_copy_leaves_no_partial_orig(tmp_path, monkeypatch):
+    fits, backups = _pair(tmp_path)
+    real_copyfileobj = shutil.copyfileobj
+
+    def copyfileobj(src, dst, *a, **kw):
+        if src.name == str(backups["A"]):
+            dst.write(b"partial")
+            raise KeyboardInterrupt
+        return real_copyfileobj(src, dst, *a, **kw)
+
+    monkeypatch.setattr(slot_fits.shutil, "copyfileobj", copyfileobj)
+    lost, interrupt = slot_fits._rescue(backups, fits)
+    assert lost == {"A": backups["A"]} and isinstance(interrupt, KeyboardInterrupt)
+    assert not list(fits["A"].parent.glob(fits["A"].name + ".orig*"))
+    assert backups["A"].read_bytes() == b"original A"
+    assert fits["B"].with_name(fits["B"].name + ".orig").read_bytes() == b"original B"
+
+
+def test_manifest_write_is_atomic(tmp_path, monkeypatch):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text("old\n")
+    slot_fits._write_atomic(manifest, "new\n")
+    assert manifest.read_text() == "new\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+    def replace_fails(src, dst):
+        raise OSError("rename refused")
+
+    monkeypatch.setattr(slot_fits.os, "replace", replace_fails)
+    with pytest.raises(OSError, match="rename refused"):
+        slot_fits._write_atomic(manifest, "newer\n")
+    assert manifest.read_text() == "new\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["manifest.json"]
+
+
+def test_rescue_does_not_follow_a_planted_symlink(tmp_path):
+    fits, backups = _pair(tmp_path)
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"not yours")
+    fits["A"].with_name(fits["A"].name + ".orig").symlink_to(victim)
+    slot_fits._rescue({"A": backups["A"]}, fits)
+    assert victim.read_bytes() == b"not yours"
+    assert fits["A"].with_name(fits["A"].name + ".orig.1").read_bytes() == b"original A"
+
+
+def test_manifest_write_keeps_symlink_and_mode(tmp_path):
+    target = tmp_path / "real.json"
+    target.write_text("old\n")
+    target.chmod(0o600)
+    link = tmp_path / "manifest.json"
+    link.symlink_to(target)
+    slot_fits._write_atomic(link, "new\n")
+    assert link.is_symlink() and target.read_text() == "new\n"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+# ------------------------------------------- sign() rollback, stubbed checks
+#
+# These drive the real sign() with the FIT tooling stubbed out, so they run
+# without mkimage or fit_check_sign, and use only sign()'s public signature.
+
+class StubSlots:
+    def __init__(self, deploy: pathlib.Path):
+        self.fits = {s: deploy / f"{IMAGE}.fitImage-{s.lower()}" for s in "AB"}
+        for s, f in self.fits.items():
+            f.write_bytes(b"ORIGINAL " + s.encode())
+        self.params = {"VERITY_ROOT_HASH": "00"}
+
+    def check_layout(self, work):
+        return {"A": "args", "B": "args"}, []
+
+    def check_trust(self, *a):
+        return []
+
+
+@pytest.fixture
+def stubbed(tmp_path, monkeypatch):
+    """StubSlots in deploy/, work dirs under tmp/, checks that always pass."""
+    monkeypatch.setattr(slot_fits, "profile_anchor", lambda anchor, key, out: out)
+    monkeypatch.setattr(slot_fits, "key_name_hints", lambda fit: [])
+    monkeypatch.setattr(slot_fits, "gate", lambda args, gate_path: [])
+    monkeypatch.setattr(slot_fits, "fit_bootargs", lambda fit, work: ("args", []))
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    return StubSlots(deploy)
+
+
+def stub_sign(slots, sign_one, manifest=None):
+    return slot_fits.sign(slots, pathlib.Path("anchor"), ["k"], "sha256,rsa2048", 2048,
+                          "prof", sign_one, "checker", pathlib.Path("gate"),
+                          manifest=manifest)
+
+
+def tmp_entries():
+    """What sign() left in the redirected temp directory."""
+    return sorted(str(p.relative_to(tempfile.tempdir))
+                  for p in pathlib.Path(tempfile.tempdir).rglob("*"))
+
+
+def signer(fits, fail_on=None):
+    def sign_one(fit):
+        fit.write_bytes(b"SIGNED " + fit.name[-1].upper().encode())
+        if fit == fail_on:
+            raise slot_fits.SlotFitError("boom from sign_one")
+    return sign_one
+
+
+def test_sign_happy_path_cleans_up_and_writes_the_manifest(stubbed, tmp_path, capsys):
+    fits = stubbed.fits
+    manifest = tmp_path / "manifest.json"
+    summary = stub_sign(stubbed, signer(fits), manifest)
+    assert tmp_entries() == []
+    assert capsys.readouterr().err == ""
+    data = json.loads(manifest.read_text())
+    assert data == summary
+    assert set(data) == {"key_name_hint", "root_hash", "slots", "time"}
+    assert data["key_name_hint"] == "prof" and data["root_hash"] == "00"
+    assert data["slots"] == {
+        s: {"file": str(f), "result": "signed",
+            "sha256": hashlib.sha256(b"SIGNED " + s.encode()).hexdigest()}
+        for s, f in fits.items()}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["deploy", "manifest.json", "tmp"]
+
+
+def test_sign_failure_with_full_restore_cleans_up(stubbed, capsys):
+    fits = stubbed.fits
+    with pytest.raises(slot_fits.SlotFitError, match="boom from sign_one"):
+        stub_sign(stubbed, signer(fits, fail_on=fits["B"]))
+    assert [fits[s].read_bytes() for s in "AB"] == [b"ORIGINAL A", b"ORIGINAL B"]
+    assert not list(fits["A"].parent.glob("*.orig*"))
+    assert tmp_entries() == []
+    assert capsys.readouterr().err == ""
+
+
+def failing_on_b(monkeypatch, fits, restore_a_raises, exc):
+    """A signer that fails on B; from then on, copying over A raises restore_a_raises."""
+    real_copy2 = shutil.copy2
+
+    def copy2(src, dst, *a, **kw):
+        if pathlib.Path(dst) == fits["A"]:
+            raise restore_a_raises
+        return real_copy2(src, dst, *a, **kw)
+
+    def sign_one(fit):
+        fit.write_bytes(b"SIGNED " + fit.name[-1].upper().encode())
+        if fit == fits["B"]:
+            monkeypatch.setattr(slot_fits.shutil, "copy2", copy2)
+            raise exc
+
+    return sign_one
+
+
+def originals_kept(slots):
+    """Each slot's original bytes, wherever they now are: the FIT or a .orig."""
+    found = {}
+    for s, f in slots.fits.items():
+        for p in [f, *sorted(f.parent.glob(f.name + ".orig*"))]:
+            if p.read_bytes() == b"ORIGINAL " + s.encode():
+                found[s] = p
+                break
+    return found
+
+
+def test_sign_failed_restore_keeps_the_original_and_restores_the_other(stubbed, monkeypatch):
+    fits = stubbed.fits
+    sign_one = failing_on_b(monkeypatch, fits, OSError(errno.ENOSPC, "No space left on device"),
+                            slot_fits.SlotFitError("boom from sign_one"))
+    with pytest.raises(slot_fits.SlotFitError, match="boom from sign_one"):
+        stub_sign(stubbed, sign_one)
+    assert fits["B"].read_bytes() == b"ORIGINAL B"
+    assert originals_kept(stubbed) == {"A": fits["A"].with_name(fits["A"].name + ".orig"),
+                                       "B": fits["B"]}
+
+
+def test_sign_second_interrupt_during_restore_still_restores_the_other(stubbed, monkeypatch):
+    fits = stubbed.fits
+    sign_one = failing_on_b(monkeypatch, fits, KeyboardInterrupt(),
+                            slot_fits.SlotFitError("boom from sign_one"))
+    with pytest.raises(KeyboardInterrupt):
+        stub_sign(stubbed, sign_one)
+    assert fits["B"].read_bytes() == b"ORIGINAL B"
+    assert set(originals_kept(stubbed)) == {"A", "B"}
+
+
+def test_sign_failed_rescue_keeps_the_work_dir_and_names_the_backup(stubbed, monkeypatch, capsys):
+    fits = stubbed.fits
+    enospc = OSError(errno.ENOSPC, "No space left on device")
+    inner = failing_on_b(monkeypatch, fits, enospc, slot_fits.SlotFitError("boom from sign_one"))
+
+    def copyfileobj(src, dst, *a, **kw):
+        raise enospc
+
+    def sign_one(fit):
+        if fit == fits["B"]:
+            monkeypatch.setattr(slot_fits.shutil, "copyfileobj", copyfileobj)
+        inner(fit)
+
+    with pytest.raises(slot_fits.SlotFitError, match="boom from sign_one"):
+        stub_sign(stubbed, sign_one)
+    assert fits["B"].read_bytes() == b"ORIGINAL B"
+    assert not list(fits["A"].parent.glob(fits["A"].name + ".orig*"))
+    kept = [p for p in pathlib.Path(tempfile.tempdir).glob("slot-fits-sign-*/*.orig")
+            if p.read_bytes() == b"ORIGINAL A"]
+    assert len(kept) == 1
+    err = capsys.readouterr().err
+    named = [pathlib.Path(w.strip(";:,()")) for w in err.split()
+             if os.path.isfile(w.strip(";:,()"))]
+    assert any(p.read_bytes() == b"ORIGINAL A" for p in named), err
+
+
+# --------------------------------------------------------- iotgw-fit-gate.py
+
+@pytest.fixture(scope="module")
+def gate_files(tmp_path_factory):
+    """Keys good + other, and anchors and FITs in each state the gate must judge."""
+    missing = [t for t in ("mkimage", "dtc", "fdtget", "fdtput", "openssl") if shutil.which(t) is None]
+    if missing:
+        skip_or_fail_missing(missing, "install device-tree-compiler, u-boot-tools, openssl")
+    d = tmp_path_factory.mktemp("fit-gate")
+    keys = d / "keys"
+    make_key(keys, "good")
+    make_key(keys, "other")
+    f = {"fit_absent": d / "absent.itb", "a_empty": make_anchor(d, keys, []),
+         "a_good": make_anchor(d, keys, ["good"]), "a_other": make_anchor(d, keys, ["other"]),
+         "a_two_any": make_anchor(d, keys, ["good", "other"])}
+    for name, src, prop in (("a_optional", "a_good", "/signature/key-good required"),
+                            ("a_two", "a_two_any", "/signature required-mode")):
+        f[name] = d / f"{name}.dtb"
+        shutil.copy(f[src], f[name])
+        run(["fdtput", "-d", f[name], *prop.split()])
+    (d / "work").mkdir()
+    for name, key, images in (("fit_good", "good", '"kernel", "fdt"'),
+                              ("fit_other", "other", '"kernel", "fdt"'),
+                              ("fit_uncovered", "good", '"kernel"')):
+        f[name] = d / f"{name}.itb"
+        make_fit(d / "work", f[name], "x", keys, key, sign_images=images)
+    f["fit_unsigned"] = d / "unsigned.itb"
+    shutil.copy(f["fit_good"], f["fit_unsigned"])
+    run(["fdtput", "-r", f["fit_unsigned"], "/configurations/conf-1/signature-1"])
+    data = bytearray(f["fit_good"].read_bytes())
+    data[data.index(b"\x00KERNEL") + 64] ^= 1
+    f["fit_tampered"] = d / "tampered.itb"
+    f["fit_tampered"].write_bytes(data)
+    return f
+
+
+@pytest.mark.parametrize("cmd,error", [
+    ("anchor --dtb a_good --keys good", None),
+    ("anchor --dtb a_optional --keys good", "must be 'conf'"),
+    ("anchor --dtb a_empty --keys good", "no /signature/key-"),
+    ("anchor --dtb a_good --keys good --algo sha256,rsa4096 --bits 4096", "algo="),
+    ("anchor --dtb a_other --keys good", "key-good is enabled but absent"),
+    ("anchor --dtb a_good --keys good other", "key-other is enabled but absent"),
+    ("anchor --dtb a_two_any --keys good", "not an enabled trust root"),
+    ("anchor --dtb a_two --keys good other", "required-mode=None"),
+    ("anchor --dtb a_two_any --keys good other", None),
+    ("fit --dtb a_good --fit fit_good", None),
+    ("fit --dtb a_two_any --fit fit_good", None),
+    ("fit --dtb a_good --fit fit_unsigned", "has no signature node"),
+    ("fit --dtb a_good --fit fit_other", "does not verify"),
+    ("fit --dtb a_good --fit fit_uncovered", "leaves out fdt"),
+    ("fit --dtb a_good --fit fit_tampered", "does not verify"),
+    ("fit --dtb a_good --fit fit_absent", "file not found"),
+])
+def test_fit_gate(gate_files, cmd, error):
+    """The build's FIT gate accepts the good anchors and FITs and rejects each
+    bad one for its own reason. A gate that wrongly passes stops no build."""
+    argv = [str(gate_files.get(a, a)) for a in cmd.split()]
+    if argv[0] == "anchor" and "--algo" not in argv:
+        argv += ["--algo", "sha256,rsa2048", "--bits", "2048"]
+    if argv[0] == "fit":
+        argv += ["--checker", require_uboot_tool("fit_check_sign")]
+    r = subprocess.run([sys.executable, slot_fits.DEFAULT_GATE, *argv], capture_output=True, text=True,
+                       check=False)
+    assert (r.returncode == 0) == (error is None), r.stderr
+    assert error is None or error in r.stderr, r.stderr

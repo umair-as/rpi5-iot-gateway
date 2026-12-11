@@ -36,6 +36,7 @@ import argparse
 import datetime
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -419,13 +420,125 @@ def _sha256(path: pathlib.Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _report(msg: str) -> None:
+    """Print to stderr; a closed or broken stderr must not stop a rollback."""
+    try:
+        print(msg, file=sys.stderr)
+    except OSError:
+        pass
+
+
+def _restore(backups: dict[str, pathlib.Path], fits: dict[str, pathlib.Path]
+             ) -> tuple[dict[str, pathlib.Path], BaseException | None]:
+    """Copy each backup back over its FIT.
+
+    Every slot is tried, even after a failure or a second Ctrl-C, so one
+    failed restore does not leave the other FIT in its signed or half-written
+    state. Returns the backups that were not restored, and the first
+    KeyboardInterrupt or SystemExit met on the way. Any other exception only
+    marks that slot as not restored, so the error that started the rollback
+    stays the one raised.
+    """
+    failed: dict[str, pathlib.Path] = {}
+    interrupt: BaseException | None = None
+    for slot, b in backups.items():
+        try:
+            shutil.copy2(b, fits[slot])
+        except BaseException as e:  # noqa: BLE001 - recorded and re-raised by sign()
+            if not isinstance(e, Exception) and interrupt is None:
+                interrupt = e
+            _report(f"slot FITs: slot {slot}: could not restore {fits[slot]} from {b}: {e!r}")
+            failed[slot] = b
+    return failed, interrupt
+
+
+def _claim(fit: pathlib.Path) -> tuple[int, pathlib.Path]:
+    """Create the first free <fit>.orig, <fit>.orig.1, ... and return its fd."""
+    n = 0
+    while True:
+        dest = fit.with_name(f"{fit.name}.orig" + (f".{n}" if n else ""))
+        try:
+            return os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                           0o644), dest
+        except FileExistsError:
+            n += 1
+
+
+def _rescue(backups: dict[str, pathlib.Path], fits: dict[str, pathlib.Path]
+            ) -> tuple[dict[str, pathlib.Path], BaseException | None]:
+    """Keep backups that could not be restored next to their FIT.
+
+    They live in the work directory, and they are the only copy of the
+    original FIT. An existing <fit>.orig is never overwritten: it may hold the
+    original from an earlier failed run, and a copy that did not complete is
+    removed, so a <fit>.orig is always a whole original. Returns the backups
+    that could not be copied out (those stay only in the work directory) and,
+    as _restore does, the first KeyboardInterrupt or SystemExit met.
+    """
+    lost: dict[str, pathlib.Path] = {}
+    interrupt: BaseException | None = None
+    for slot, b in backups.items():
+        fit, dest = fits[slot], None
+        try:
+            fd, dest = _claim(fit)
+            with os.fdopen(fd, "wb") as out, open(b, "rb") as src:
+                shutil.copyfileobj(src, out)
+                out.flush()
+                os.fsync(out.fileno())
+            shutil.copystat(b, dest)
+            if _sha256(dest) != _sha256(b):
+                raise OSError("copy does not match the backup")
+        except BaseException as e:  # noqa: BLE001 - recorded and re-raised by sign()
+            if not isinstance(e, Exception) and interrupt is None:
+                interrupt = e
+            if dest is not None:
+                try:
+                    dest.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            _report(f"slot FITs: slot {slot}: {fit} was not restored and could not be "
+                    f"copied out next to it: {e!r}")
+            lost[slot] = b
+        else:
+            _report(f"slot FITs: slot {slot}: {fit} was not restored; original kept at {dest}")
+    return lost, interrupt
+
+
+def _write_atomic(path: pathlib.Path, text: str) -> None:
+    """Replace path with text in one rename, so a reader never sees half a file.
+
+    A symlinked path is followed, so the link stays and its target is
+    replaced, and an existing file keeps its mode.
+    """
+    path = pathlib.Path(os.path.realpath(path))
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    created = False
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        created = True
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if path.exists():
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    except BaseException:
+        if created:
+            tmp.unlink(missing_ok=True)
+        raise
+
+
 def sign(slots: Slots, anchor: pathlib.Path, keys: list[str], algo: str, bits: int,
          key_name: str, sign_one: Callable[[pathlib.Path], dict], checker: str,
          gate_path: pathlib.Path, force: bool = False,
          manifest: Optional[pathlib.Path] = None) -> dict:
     """Sign both FITs with the profile key or leave both untouched."""
-    with tempfile.TemporaryDirectory(prefix="slot-fits-sign-") as td:
-        work = pathlib.Path(td)
+    work = pathlib.Path(tempfile.mkdtemp(prefix="slot-fits-sign-"))
+    # Backups neither restored nor copied out: while any exist, the work
+    # directory holds the only copy of an original FIT and is kept.
+    unsafe: dict[str, pathlib.Path] = {}
+    try:
         before, errors = slots.check_layout(work)
         if errors:
             raise SlotFitError("refusing to sign:\n  " + "\n  ".join(errors))
@@ -465,9 +578,22 @@ def sign(slots: Slots, anchor: pathlib.Path, keys: list[str], algo: str, bits: i
             if final:
                 raise SlotFitError("signed FITs fail the anchor gate:\n  " + "\n  ".join(final))
         except BaseException:
-            for slot, b in backups.items():
-                shutil.copy2(b, slots.fits[slot])
+            unsafe = dict(backups)
+            unsafe, interrupt = _restore(backups, slots.fits)
+            if unsafe:
+                unsafe, again = _rescue(unsafe, slots.fits)
+                if interrupt is None:
+                    interrupt = again
+            if interrupt is not None:
+                raise interrupt
             raise
+    finally:
+        if unsafe:
+            for slot, b in unsafe.items():
+                _report(f"slot FITs: slot {slot}: original of {slots.fits[slot]} is only in "
+                        f"{b} (work directory {work} left in place)")
+        else:
+            shutil.rmtree(work, ignore_errors=True)
     summary = {
         "key_name_hint": key_name,
         "root_hash": slots.params["VERITY_ROOT_HASH"],
@@ -476,7 +602,7 @@ def sign(slots: Slots, anchor: pathlib.Path, keys: list[str], algo: str, bits: i
         "time": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     }
     if manifest:
-        manifest.write_text(json.dumps(summary, indent=2) + "\n")
+        _write_atomic(manifest, json.dumps(summary, indent=2) + "\n")
     return summary
 
 

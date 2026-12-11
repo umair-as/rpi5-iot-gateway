@@ -8,7 +8,7 @@
 # produced.
 #
 # Checker: meta-iot-gateway/scripts/iotgw-fit-gate.py.
-# Negative self-test: scripts/fit-signing/fit-gate-selftest.sh.
+# Tests: test_fit_gate in scripts/fit-signing/tests/test_slot_fits.py (make test SUITE=sign-fit).
 #
 # The slot FITs are signed in-band with the file key. When that key is a trust
 # root (dev and dual trust) they must verify against the shipped anchor. Under

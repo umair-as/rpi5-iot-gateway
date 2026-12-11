@@ -41,7 +41,7 @@ def test_sign_fit_against_softhsm(fixture_fit, softhsm_dev_key):
 
 
 def test_verify_fit_against_dtb(
-    fixture_fit, softhsm_dev_key, fixture_dtb_with_pubkey, fit_check_sign_tool,
+    fixture_fit, softhsm_dev_key, fixture_dtb_with_pubkey, checker,
 ):
     """verify subcommand runs fit_check_sign and accepts a properly signed FIT."""
     # First sign the FIT with the SoftHSM key.
@@ -59,7 +59,7 @@ def test_verify_fit_against_dtb(
         "verify",
         "--fit", str(fixture_fit),
         "--dtb", str(fixture_dtb_with_pubkey),
-        "--fit-check-sign-path", fit_check_sign_tool,
+        "--fit-check-sign-path", checker,
     )
     assert verify_result.returncode == 0, (
         f"stdout: {verify_result.stdout}\nstderr: {verify_result.stderr}"
@@ -68,7 +68,7 @@ def test_verify_fit_against_dtb(
 
 
 def test_verify_fails_on_unsigned_fit(
-    fixture_fit, fixture_dtb_with_pubkey, fit_check_sign_tool, softhsm_dev_key,
+    fixture_fit, fixture_dtb_with_pubkey, checker, softhsm_dev_key,
 ):
     """fit_check_sign must reject a FIT that was never signed against this key."""
     # Don't sign — leave fixture_fit with its placeholder hint and no
@@ -77,7 +77,7 @@ def test_verify_fails_on_unsigned_fit(
         "verify",
         "--fit", str(fixture_fit),
         "--dtb", str(fixture_dtb_with_pubkey),
-        "--fit-check-sign-path", fit_check_sign_tool,
+        "--fit-check-sign-path", checker,
         check=False,
     )
     assert r.returncode != 0

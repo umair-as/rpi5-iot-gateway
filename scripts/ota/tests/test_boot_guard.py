@@ -6,12 +6,13 @@
 
 Fixtures are generated per run: throwaway RSA keys, a FIT signed with mkimage
 and anchor DTBs in the trust states that matter (one key, two keys with
-required-mode any, two keys without it). Skipped when the U-Boot/dtc host tools
-are missing.
+required-mode any, two keys without it). The U-Boot tool lookup and the
+skip-or-fail rule (IOTGW_REQUIRE_SIGNING_TOOLS) are the signing suite's.
 """
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,10 +22,10 @@ FILES = REPO / "meta-iot-gateway/recipes-ota/iotgw-boot-guard/files"
 LIB = FILES / "iotgw-fit-anchor.sh"
 HANDLER = FILES / "iotgw-rauc-preinstall"
 
-TOOLS = ("mkimage", "dtc", "fdtget", "fdtput", "fdt_add_pubkey", "openssl")
-pytestmark = pytest.mark.skipif(
-    any(shutil.which(t) is None for t in TOOLS),
-    reason="needs %s on the host" % ", ".join(TOOLS))
+sys.path.insert(0, str(REPO / "scripts/fit-signing/tests"))
+from conftest import find_uboot_tool, require_uboot_tool, skip_or_fail_missing
+
+TOOLS = ("mkimage", "dtc", "fdtget", "fdtput", "openssl")
 
 BASE_DTS = "/dts-v1/;\n/ { model = \"test\"; compatible = \"test\"; };\n"
 
@@ -71,6 +72,13 @@ def its(signers):
 
 @pytest.fixture(scope="module")
 def fx(tmp_path_factory):
+    missing = [t for t in TOOLS if shutil.which(t) is None]
+    fdt_add_pubkey = find_uboot_tool("fdt_add_pubkey")
+    if fdt_add_pubkey is None:
+        missing.append("fdt_add_pubkey")
+    if missing:
+        skip_or_fail_missing(missing, "install device-tree-compiler, u-boot-tools, openssl; "
+                             "fdt_add_pubkey: build u-boot-tools-native or set IOTGW_FDT_ADD_PUBKEY")
     d = tmp_path_factory.mktemp("bootguard")
     keys = d / "keys"
     keys.mkdir()
@@ -92,9 +100,9 @@ def fx(tmp_path_factory):
         out = d / f"{name}.dtb"
         shutil.copy(d / "base.dtb", out)
         for k in required:
-            sh("fdt_add_pubkey", "-a", "sha256,rsa2048", "-k", str(keys), "-n", k, "-r", "conf", str(out))
+            sh(fdt_add_pubkey, "-a", "sha256,rsa2048", "-k", str(keys), "-n", k, "-r", "conf", str(out))
         for k in extra:  # present but not required
-            sh("fdt_add_pubkey", "-a", "sha256,rsa2048", "-k", str(keys), "-n", k, str(out))
+            sh(fdt_add_pubkey, "-a", "sha256,rsa2048", "-k", str(keys), "-n", k, str(out))
         if mode:
             sh("fdtput", "-t", "s", str(out), "/signature", "required-mode", mode)
         return out
@@ -143,6 +151,7 @@ def fx(tmp_path_factory):
         "a_dual_any": anchor("a_dual_any", ["kdev", "kyk"], mode="any"),
         "a_dual_all": anchor("a_dual_all", ["kdev", "kyk"]),
         "a_yk": anchor("a_yk", ["kyk"]),
+        "a_yk_any": anchor("a_yk_any", ["kyk"], mode="any"),
         "a_yk_knows_dev": anchor("a_yk_knows_dev", ["kyk"], extra=["kdev"]),
         "a_none": anchor("a_none", [], extra=["kdev"]),
     }
@@ -165,6 +174,8 @@ def check(fit, cur, cand):
     ("fit_both", "a_dual_any", "a_dual_all", True),
     # The release cutover: the file key retired while a slot still has a file-key FIT.
     ("fit_dev", "a_dual_any", "a_yk", False),
+    # The same cutover with required-mode any: no signer of the FIT is trusted.
+    ("fit_dev", "a_dual_any", "a_yk_any", False),
     # The old key still in the DTB but no longer required: U-Boot ignores it.
     ("fit_dev", "a_dual_any", "a_yk_knows_dev", False),
     # No required key at all would let U-Boot boot unsigned FITs.
@@ -181,11 +192,10 @@ def test_anchor_check(fx, fit, cur, cand, ok):
 
 def test_anchor_check_matches_u_boot(fx):
     """Cross-check against U-Boot's own verifier where it applies."""
-    if shutil.which("fit_check_sign") is None:
-        pytest.skip("fit_check_sign not installed")
+    fcs = require_uboot_tool("fit_check_sign")
     for fit, anchor, ok in (("fit_dev", "a_dev", True), ("fit_dev", "a_yk", False),
                             ("fit_both", "a_dual_all", True), ("fit_dev", "a_dual_all", False)):
-        r = subprocess.run(["fit_check_sign", "-f", str(fx[fit]), "-k", str(fx[anchor])],
+        r = subprocess.run([fcs, "-f", str(fx[fit]), "-k", str(fx[anchor])],
                            capture_output=True, text=True)
         assert (r.returncode == 0) == ok, (fit, anchor, r.stdout + r.stderr)
         assert (check(fx[fit], fx[anchor], fx[anchor])[0] == 0) == ok, (fit, anchor)
@@ -201,9 +211,8 @@ def test_anchor_check_matches_u_boot(fx):
 def test_anchor_check_known_limitations(fx, fit, anchor, guard_ok, uboot_ok):
     cur = "a_dual_any" if anchor == "a_yk" else anchor
     assert (check(fx[fit], fx[cur], fx[anchor])[0] == 0) == guard_ok
-    if shutil.which("fit_check_sign") is None:
-        pytest.skip("fit_check_sign not installed")
-    r = subprocess.run(["fit_check_sign", "-f", str(fx[fit]), "-k", str(fx[anchor])],
+    fcs = require_uboot_tool("fit_check_sign")
+    r = subprocess.run([fcs, "-f", str(fx[fit]), "-k", str(fx[anchor])],
                        capture_output=True, text=True)
     assert (r.returncode == 0) == uboot_ok, r.stdout + r.stderr
 
@@ -238,13 +247,12 @@ def test_anchor_preserves(fx, cur, cand, ok):
 def test_anchor_preserves_never_contradicts_u_boot(fx):
     """Differential: wherever fit_anchor_preserves says yes, no fixture FIT that
     U-Boot accepts under the current anchor is refused under the candidate."""
-    if shutil.which("fit_check_sign") is None:
-        pytest.skip("fit_check_sign not installed")
+    fcs = require_uboot_tool("fit_check_sign")
     anchors = ["a_dev", "a_dual_any", "a_dual_all", "a_yk", "a_yk_knows_dev", "a_dev_bits"]
     fits = ["fit_dev", "fit_both", "fit_other", "fit_both_bad_yk_sig", "fit_other_hint_kdev"]
 
     def boots(f, a):
-        return subprocess.run(["fit_check_sign", "-f", str(fx[f]), "-k", str(fx[a])],
+        return subprocess.run([fcs, "-f", str(fx[f]), "-k", str(fx[a])],
                               capture_output=True).returncode == 0
 
     verdict = {(f, a): boots(f, a) for f in fits for a in anchors}

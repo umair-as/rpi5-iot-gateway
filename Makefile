@@ -198,8 +198,10 @@ kernel-hardening-report: | $(KAS_WORK_DIR) ## kernel-hardening-checker on the pr
 	$(call iotgw_bitbake,bitbake virtual/kernel -c iotgw_khc_report,$(call stack,prod))
 
 ## Checks
-# Host test suites (no build). SUITE=all runs every suite; SOFTHSM=1 adds the
-# SoftHSM integration tests of the signing tool.
+# Host test suites (no build). SUITE=all runs every suite. Without SOFTHSM=1 the
+# signing-tool tests that need softhsm2-util, pkcs11-tool, the SoftHSM module,
+# the OpenSSL pkcs11 engine, fit_check_sign or fdt_add_pubkey skip when one is
+# missing; SOFTHSM=1 sets IOTGW_REQUIRE_SIGNING_TOOLS=1, so they fail instead.
 TEST_sign-fit  := scripts/fit-signing/tests/
 TEST_sbom-cve  := scripts/sbom-cve/tests/
 TEST_kernel    := scripts/kernel/tests/
@@ -212,7 +214,7 @@ TEST_agent-workflow := scripts/agent-workflow/tests/
 TEST_SUITES    := sign-fit sbom-cve kernel boot selinux preflight host-tools tooling agent-workflow
 test: ## host test suites (SUITE=all|sign-fit|sbom-cve|kernel|boot|selinux|preflight|host-tools|tooling|agent-workflow, SOFTHSM=1)
 	$(if $(call one_of,$(SUITE),all $(TEST_SUITES)),,$(error SUITE='$(SUITE)' is not one of: all $(TEST_SUITES)))
-	$(if $(filter 1,$(SOFTHSM)),SOFTHSM_AVAILABLE=1 )$(UV) run pytest $(foreach s,$(if $(filter all,$(SUITE)),$(TEST_SUITES),$(SUITE)),$(TEST_$(s)))
+	$(if $(filter 1,$(SOFTHSM)),IOTGW_REQUIRE_SIGNING_TOOLS=1 )$(UV) run pytest $(foreach s,$(if $(filter all,$(SUITE)),$(TEST_SUITES),$(SUITE)),$(TEST_$(s)))
 
 # Map the changed paths to the cheapest checks that exercise them, before an
 # image build. The bitbake tier refuses to start while a build runs.
