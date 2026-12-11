@@ -506,38 +506,27 @@ of unauthorized Root use.
 
 ### Bundle acceptance matrix (host-side, before deploy)
 
-Before shipping bundles to the field, validate the trust model on the
-build host by running `rauc info` against every keyring state a device
-might be in. Three keyring states × two bundle signing modes = six cells;
-the four `accept` cells are sanity checks and the two `reject` cells are
-the load-bearing negative proofs that the cutover correctly excludes the
-legacy chain and that a legacy-only device cannot skip the
-dual-trust transition.
+Before shipping bundles, validate the trust model on the build host by
+running `rauc info` against the keyring a device carries: the Root
+certs listed in `IOTGW_RAUC_KEYRING_CERTS`. A chain-signed bundle must
+be accepted, and a bundle signed by a cert outside the chain (for
+example a throwaway self-signed test cert) must be rejected. The reject
+is the load-bearing negative proof that only the Root chain is trusted.
 
 `rauc info --keyring=PEMFILE` expects a single concatenated PEM file
-(it does not enumerate a directory at runtime). Build the three keyring
-PEMs once and reuse them:
+(it does not enumerate a directory at runtime). Build the keyring PEM
+once and reuse it:
 
 ```bash
-# Legacy single-cert keyring (pre-transition device state)
-cp ${IOTGW_RAUC_KEY_DIR}/dev-cert.pem  /tmp/keyring-legacy.pem
-
-# Dual-trust keyring (transition device state)
-cat ${IOTGW_RAUC_KEY_DIR}/dev-cert.pem \
-    ${RAUC_CA_DIR}/root-ca/root-ca-primary.crt \
-    ${RAUC_CA_DIR}/root-ca/root-ca-backup.crt \
-    > /tmp/keyring-dual-trust.pem
-
-# Roots-only keyring (post-cutover device state)
 cat ${RAUC_CA_DIR}/root-ca/root-ca-primary.crt \
     ${RAUC_CA_DIR}/root-ca/root-ca-backup.crt \
-    > /tmp/keyring-roots-only.pem
+    > /tmp/keyring-roots.pem
 ```
 
-Then for each bundle (legacy-signed and chain-signed):
+Then for each bundle (chain-signed and off-chain test bundle):
 
 ```bash
-rauc info --keyring=<one-of-the-three-pems>.pem \
+rauc info --keyring=/tmp/keyring-roots.pem \
           --key=<encryption-private-key>.key \
           <bundle>.raucb
 ```
@@ -560,22 +549,12 @@ bundle at all; it says nothing about whether the bundle is trusted.
 
 Expected results:
 
-| Bundle (signer)             | vs Legacy keyring | vs Dual-trust | vs Roots-only |
-|---|---|---|---|
-| **Legacy-signed bundle**    | ✓ accept (chain depth 1, `iot-gateway-rpi5`) | ✓ accept (legacy anchor still present) | ✗ **reject** — `Verify error: self-signed certificate` |
-| **Chain-signed bundle**     | ✗ **reject** — `unable to get local issuer certificate` | ✓ accept (chain depth 3, anchors on Root) | ✓ accept (chain depth 3, signer `iotgw-rauc-dev-signer-2026`) |
+| Bundle (signer)             | vs Roots keyring |
+|---|---|
+| **Chain-signed bundle**     | ✓ accept (chain depth 3, signer `iotgw-rauc-dev-signer-2026`) |
+| **Self-signed test bundle** | ✗ **reject** — `Verify error: self-signed certificate` |
 
-The two reject cells are the critical negative tests:
-
-- **Legacy bundle on cutover keyring**: proves that once a device boots
-  into the Root-only state, no legacy-signed bundle can install. The
-  legacy signer is retired by trust math, not by operator promise.
-- **Chain bundle on legacy keyring**: proves that the migration order
-  matters — a legacy-only device cannot skip the transition image and
-  jump straight to a chain-signed bundle. The trust ladder must be
-  climbed one step at a time.
-
-For each chain-signed accept, the chain breakdown rauc emits is itself
+For the chain-signed accept, the chain breakdown rauc emits is itself
 worth capturing in the release-evidence folder:
 
 ```
@@ -598,7 +577,7 @@ variables to wire the device-side trust state:
 
 | Variable | Purpose |
 |---|---|
-| `IOTGW_RAUC_KEYRING_CERTS` | Space-separated list of cert files installed into `/etc/rauc/keyring.d/`. Recipe runs `openssl rehash` on the destination. When set, `system.conf` renders `[keyring]` as `directory=/etc/rauc/keyring.d/`; when empty, falls back to the legacy `path=/etc/rauc/ca.cert.pem` single-cert mode. |
+| `IOTGW_RAUC_KEYRING_CERTS` | Space-separated list of cert files installed into `/etc/rauc/keyring.d/`. Recipe runs `openssl rehash` on the destination. `system.conf` renders `[keyring]` as `directory=/etc/rauc/keyring.d/`. Required: `do_install` fails when it is empty. |
 | `IOTGW_RAUC_ALLOWED_SIGNER_CNS` | Semicolon-separated CN allowlist. Empty = no CN restriction. |
 | `IOTGW_RAUC_CHECK_PURPOSE` | OpenSSL X.509 purpose enforced on the signer chain (typically `codesign`). Empty = no purpose check. |
 
@@ -619,10 +598,8 @@ local_conf_header:
     RAUC_KEY_FILE     = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/issued/dev/iotgw-rauc-dev-signer-2026.key.pem"
     RAUC_CERT_FILE    = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/issued/dev/iotgw-rauc-dev-signer-2026.cert.pem"
     BUNDLE_ARGS       = "--intermediate=${IOTGW_RAUC_KEY_DIR}/rauc-ca/dev-ca/dev-ca.cert.pem"
-    # Build-host trust anchor for the post-sign verification rauc bundle
-    # runs internally — must complete the chain to a Root. The meta-rauc
-    # default of `dev-cert.pem` is the legacy single-cert anchor and
-    # cannot validate the new chain. See pitfall §5.
+    # Build-host trust anchor — must complete the chain to a Root.
+    # The distro sets no default. See pitfall §5.
     RAUC_KEYRING_FILE = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-primary.crt"
 
     # Device-side trust anchors and runtime enforcement gates.
@@ -649,81 +626,17 @@ check-purpose=codesign
 allowed-signer-cns=iotgw-rauc-dev-signer-2026
 ```
 
-## Field Rollout: Three-Image Migration
-
-For devices already in the field running a legacy single-cert keyring
-(`path=/etc/rauc/ca.cert.pem` with a self-signed dev cert), the rollout
-to chain-rooted trust uses three images in sequence. Devices migrate via
-OTA install without re-flashing.
-
-### Legacy image (already deployed)
-
-`[keyring]` uses `path=`. Bundle is signed by the legacy single cert.
-This is the current state of any field device. No change.
-
-### Transition image (dual-trust)
-
-`[keyring]` is `directory=`. `/etc/rauc/keyring.d/` contains *three*
-trust anchors: the legacy `dev-cert.pem`, both new Roots. Bundle is
-**still signed by the legacy key** so the Image-A device's legacy
-keyring accepts the install.
-
-Operator's `kas/local.yml` for this build:
-
-```yaml
-local_conf_header:
-  rauc_pki_chain: |
-    # Bundle stays on legacy signing key — the field device's existing
-    # keyring is what we're trying to install against.
-    RAUC_KEY_FILE = "${IOTGW_RAUC_KEY_DIR}/dev-key.pem"
-    RAUC_CERT_FILE = "${IOTGW_RAUC_KEY_DIR}/dev-cert.pem"
-    # Device-side trust expands to legacy + both new Roots.
-    IOTGW_RAUC_KEYRING_CERTS = " \
-        ${IOTGW_RAUC_KEY_DIR}/dev-cert.pem \
-        ${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-primary.crt \
-        ${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-backup.crt"
-    # Gates left empty — legacy cert has no codeSigning EKU and uses a
-    # legacy CN, both of which would block the install path.
-```
-
-After install, the device boots into a state where it accepts **either**
-a legacy-signed or a chain-signed bundle.
-
-### Cutover image (chain-rooted steady state)
-
-`[keyring]` is `directory=`. `/etc/rauc/keyring.d/` contains *only* the
-two new Roots. Bundle is signed under the new chain
-(`leaf → Dev CA → primary Root`).
-
-```yaml
-local_conf_header:
-  rauc_pki_chain: |
-    RAUC_KEY_FILE     = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/issued/dev/iotgw-rauc-dev-signer-2026.key.pem"
-    RAUC_CERT_FILE    = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/issued/dev/iotgw-rauc-dev-signer-2026.cert.pem"
-    BUNDLE_ARGS       = "--intermediate=${IOTGW_RAUC_KEY_DIR}/rauc-ca/dev-ca/dev-ca.cert.pem"
-    RAUC_KEYRING_FILE = "${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-primary.crt"
-    IOTGW_RAUC_KEYRING_CERTS = " \
-        ${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-primary.crt \
-        ${IOTGW_RAUC_KEY_DIR}/rauc-ca/root-ca/root-ca-backup.crt"
-    IOTGW_RAUC_CHECK_PURPOSE = "codesign"
-    IOTGW_RAUC_ALLOWED_SIGNER_CNS = "iotgw-rauc-dev-signer-2026"
-```
-
-After install, the device rejects any legacy-signed bundle and accepts
-only chain-rooted bundles whose leaf carries the
-`codeSigning` EKU and a permitted CN.
-
-### Rollback policy after cutover
+### Rollback policy
 
 | Rollback scenario | Outcome |
 |---|---|
-| Cutover image → legacy-signed bundle | **BLOCKED.** The legacy `dev-cert.pem` is no longer in the keyring directory, so a legacy-signed bundle has no trust anchor. This is intentional — the legacy signing key is retired permanently at the cutover. |
-| Cutover image → older chain-signed bundle | **ALLOWED.** Any bundle signed under the same Root trust chain installs cleanly, regardless of which historical rootfs it carries. This is the supported rollback path. |
+| Install an older chain-signed bundle | **ALLOWED.** Any bundle signed under a Root in the keyring directory installs cleanly, regardless of which historical rootfs it carries. This is the supported rollback path. |
+| Install a bundle signed outside the chain | **BLOCKED.** It has no trust anchor in `/etc/rauc/keyring.d/`. |
 
-If a content-level rollback to an Image-A-shape rootfs is ever needed
-after the cutover, re-sign the older rootfs with the new chain and
-install that — release identity is the rootfs content, not the
-signature.
+If a content-level rollback to an older rootfs is ever needed and its
+bundle was not signed under a trusted Root, re-sign the older rootfs
+with the current chain and install that — release identity is the
+rootfs content, not the signature.
 
 ## Disaster Recovery
 
@@ -734,8 +647,10 @@ signature.
    wide event.
 2. **Build a recovery bundle** signed under the backup Root chain. The
    recovery image's keyring directory contains *only* the backup Root.
+   Switch `RAUC_KEYRING_FILE` to the backup Root for this build; the
+   encrypted-bundle check cannot anchor a backup-chain leaf on the primary.
 3. Ship the recovery bundle over OTA. Devices currently trusting both
-   Roots (steady-state Cutover image) accept the install because the signing
+   Roots (the steady-state keyring) accept the install because the signing
    chain anchors on the still-trusted backup Root.
 4. **Physically destroy** the lost primary YubiKey if recovered, or
    accept the residual risk if not.
@@ -771,13 +686,13 @@ rule on YubiKey storage.
 Trigger on whichever fires first:
 
 - **15 years after issuance.** Leaves 5 years of margin before the
-  20-year validity expires — enough to ship a cutover image and
-  decommission stragglers without expiry pressure.
+  20-year validity expires — enough to ship the re-anchoring images
+  and decommission stragglers without expiry pressure.
 - **Yubico EOL of the 5-series firmware.** Currently ~10 years post-
   release per Yubico's policy.
 - **Mandatory PQ migration.** NIST has signaled ~2030–2035 timelines
   for post-quantum mandates. When the requirement lands, re-key the
-  Root under a PQ-safe algorithm via a planned three-image migration.
+  Root under a PQ-safe algorithm via the planned procedure below.
 
 ### Unplanned re-key trigger
 
@@ -788,13 +703,13 @@ Trigger on whichever fires first:
 
 ### Procedure
 
-A planned re-key is the three-image migration in reverse order:
+A planned re-key moves the keyring directory in two OTA steps:
 
 1. Provision the new Root in a new YubiKey.
-2. Ship a bundle that adds the new Root to the keyring directory
-   alongside the old (transition image).
+2. Ship a bundle, still signed under the old chain, whose image adds
+   the new Root to the keyring directory alongside the old one.
 3. Ship a bundle signed under the new chain whose keyring directory
-   contains the new Root only (cutover image).
+   contains the new Root only.
 4. Decommission the old YubiKey.
 
 ## Known Pitfalls and Workarounds
@@ -814,11 +729,18 @@ signature verification failed: Verify error: unsuitable certificate purpose
 `extendedKeyUsage = critical, codeSigning` and `system.conf` declares
 `check-purpose=codesign` in the device-side `[keyring]` section.
 
-**Why**: `rauc bundle` post-signs the bundle and immediately re-verifies
-it via OpenSSL's `CMS_verify()`. OpenSSL hardcodes the
-`X509_PURPOSE_SMIME_SIGN` purpose check at that call site —
+**Why**: `rauc bundle` itself does not verify here: it loads no
+`system.conf` and verifies only when given a keyring, and meta-rauc's
+`bundle.bbclass` passes none. The check comes from the `rauc encrypt`
+step in `do_bundle:append` (`iot-gw-bundle-common.inc`), which verifies
+the bundle signature against `RAUC_KEYRING_FILE` before enveloping it.
+That verification goes through OpenSSL's `CMS_verify()`, which applies
+the `X509_PURPOSE_SMIME_SIGN` purpose check by default —
 **`check-purpose=codesign` from `system.conf` is a runtime/install-time
-setting and is not consulted at bundle-creation time**. The RAUC
+setting and is not consulted at build time**. With bundle encryption
+off (`IOTGW_ENABLE_RAUC_BUNDLE_ENCRYPTION=0`) nothing in the build
+verifies the signature, so this error first shows up at install time on
+the device. The RAUC
 maintainers acknowledge this trap (rauc issue #1124) and decline to fix
 it because their own customer projects use a separate PKI for RAUC.
 
@@ -884,8 +806,9 @@ leaf cert alone, and pass intermediates separately via
 concatenate leaf + Dev CA into a "chain" PEM and point
 `RAUC_CERT_FILE` at it — that path silently breaks.
 
-**Symptom if you try the chain-PEM approach**: bundle creation
-succeeds, but the post-sign verification inside `rauc bundle` fails:
+**Symptom if you try the chain-PEM approach**: `rauc bundle` succeeds,
+but the signature check that `rauc encrypt` runs in `do_bundle:append`
+(`iot-gw-bundle-common.inc`) fails:
 
 ```
 signature verification failed: Verify error: unable to get local issuer certificate
@@ -894,8 +817,10 @@ signature verification failed: Verify error: unable to get local issuer certific
 **Why it breaks**: `RAUC_CERT_FILE` is passed verbatim to
 `rauc bundle --cert=`, which expects a **single** leaf certificate. If
 the file contains multiple certs, `rauc` reads only the first (the
-leaf) and the intermediate never makes it into the CMS signature. The
-build-time verifier then can't bridge `leaf → Root` and errors out.
+leaf) and the intermediate never makes it into the CMS signature.
+`rauc encrypt` then can't bridge `leaf → Root` and errors out. With
+bundle encryption off, nothing in the build verifies the signature and
+the device rejects the bundle at install time instead.
 
 **Resolution** (already baked into the wiring examples — restated here
 so the trap is documented next to its symptom):
@@ -911,7 +836,9 @@ is the escape hatch.
 
 ### 5. Why `RAUC_KEYRING_FILE` is explicitly set to a Root in the wiring
 
-**Symptom**: bundle build fails with:
+**Symptom**: with `RAUC_KEYRING_FILE` set to a cert that is not the
+Root of the signing chain (the Dev CA, say, or the backup Root for a
+primary-chain leaf), the encrypted bundle build fails with:
 
 ```
 signature verification failed: Verify error: unable to get issuer certificate
@@ -921,17 +848,17 @@ signature verification failed: Verify error: unable to get issuer certificate
 after problems 1, 3, 4 are solved.)
 
 **Background**: the wiring examples above explicitly set
-`RAUC_KEYRING_FILE` to a Root cert path. Operators new to the chain
-might omit it, expecting some sensible default — that path silently
-breaks if the default doesn't already match the new Root.
+`RAUC_KEYRING_FILE` to a Root cert path. Leaving it unset fails the
+build loudly when bundle encryption is on, and the variable is unused
+when it is off; the error above appears only when it names the wrong
+cert.
 
-**Why the default doesn't work**:
-`meta-iot-gateway/conf/distro/include/iotgw-common.inc` declares
-`RAUC_KEYRING_FILE ?= "dev-cert.pem"`. meta-rauc resolves this filename
-relative to `RAUC_CERT_FILE`'s directory and uses it as the trust
-anchor for the post-sign verification `rauc bundle` runs internally.
-The legacy `dev-cert.pem` is a self-signed cert outside the new chain
-— it cannot complete `leaf → Dev CA → Root` validation.
+**Why there is no default**: the distro does not set
+`RAUC_KEYRING_FILE`, and meta-rauc defaults it to empty. Only a Root of
+the signing chain can complete `leaf → Dev CA → Root` validation, and
+that path is operator-local. The layer's in-place bundle encryption
+(`iot-gw-bundle-common.inc`) passes it to `rauc encrypt --keyring=` and
+fails the build when it does not name a readable file.
 
 **Resolution** (already baked into the wiring examples):
 

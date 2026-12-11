@@ -185,8 +185,6 @@ Bundles are signed by a leaf issued from a Root CA → intermediate chain; the
 Root cert(s) form the device keyring. Set the chain up as described in
 [RAUC PKI](docs/RAUC_PKI.md), then point `IOTGW_RAUC_KEY_DIR` in
 `kas/local.yml` at it (template: `kas/local.yml.example`).
-`meta-iot-gateway/scripts/generate-rauc-certs.sh` produces only the deprecated
-flat single-cert flow.
 
 ---
 

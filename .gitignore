@@ -41,8 +41,6 @@ scripts/env.local.sh
 # RAUC signing keys (NEVER commit private keys!)
 **/*-key.pem
 **/dev-key.pem
-meta-iot-gateway/recipes-ota/rauc/files/dev-key.pem
-meta-iot-gateway/recipes-ota/bundles/files/dev-key.pem
 
 # === AI-agent guidance & scratch ===
 # AGENTS.md, CLAUDE.md, and .claude/{rules,skills,agents} are tracked public

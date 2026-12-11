@@ -49,9 +49,6 @@ PREFERRED_VERSION_rauc ?= "1.15.2"
 PREFERRED_VERSION_rauc-native ?= "1.15.2"
 PREFERRED_VERSION_nativesdk-rauc ?= "1.15.2"
 
-# RAUC keyring default for device verification (bundle signing keys are set in bundle recipes or kas/local.yml)
-RAUC_KEYRING_FILE ?= "dev-cert.pem"
-
 # Build metadata exposure policy
 # Keep host build system identifier in buildinfo by default for diagnostics.
 # Production images can disable this in image recipes.
