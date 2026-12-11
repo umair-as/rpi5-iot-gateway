@@ -9,7 +9,7 @@ SRC_URI = " \
     file://otbr-webui.service \
     file://otbr-webui.default \
 "
-SRCREV = "a313ce37513604fe3f36a9585ac5863c41cabba0"
+SRCREV = "0ee5d913e3054b28d4d81faaf189d968d5a08dee"
 B = "${WORKDIR}/build"
 
 DEPENDS = "nodejs-bin-native"
