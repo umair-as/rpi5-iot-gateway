@@ -29,14 +29,12 @@ import fcntl
 import os
 import pathlib
 import re
-import shlex
 import subprocess
 import sys
 from dataclasses import dataclass
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 LAYER = "meta-iot-gateway/"
-POLICY_DIR = LAYER + "recipes-security/refpolicy/files/policy/"
 
 
 @dataclass(frozen=True)
@@ -53,37 +51,25 @@ def make(*args):
 
 # The bitbake tier runs fixed BitBake commands in the default (dev)
 # composition: `kas shell <stack> -c <command>`, with the stack from
-# `make stack`. Commands are built here from fixed text and recipe names that
-# pass PN_RE, never from free text.
+# `make stack`. These kas-shell checks (refpolicy compile, kernel configure,
+# do_patch) do not get feature toggles: they see the composition's own
+# settings, not an IOTGW_ENABLE_* exported in the shell. The `parse` check
+# runs `make parse`, which still forwards them.
+# Commands are built here from fixed text and recipe names that pass PN_RE,
+# never from free text.
 KAS_SHELL = "kas-shell"
 PN_RE = re.compile(r"^[a-z0-9][a-z0-9.+_-]*$")
-
-
-# Same toggle handling as the Makefile's iotgw_bitbake, so a check sees the
-# configuration `make dev` builds: whitelisted for BitBake, values from make.
-PASSTHROUGH = ("IOTGW_ENABLE_OTBR", "IOTGW_ENABLE_CONTAINERS_IMAGE_TOOLS",
-               "IOTGW_ENABLE_BTF_CORE_DEV", "IOTGW_ENABLE_DEEPX_DXM1")
-SET_TOGGLES = PASSTHROUGH[:3]
 
 
 def kas_task(command):
     return (KAS_SHELL, command)
 
 
-def toggle_prefix(environ):
-    names = " ".join(PASSTHROUGH)
-    values = " ".join(f"{n}={shlex.quote(environ.get(n, ''))}" for n in SET_TOGGLES)
-    return (f'export BB_ENV_PASSTHROUGH_ADDITIONS="$BB_ENV_PASSTHROUGH_ADDITIONS {names}" '
-            f"{values}; ")
-
-
 CHECKS = {
     c.key: c for c in (
         Check("selinux-policy", "host",
-              "raw-rule types declared or gen_require'd (iotgw.te/.if)",
-              (("python3", "scripts/selinux/policy-raw-type-check.py",
-                POLICY_DIR + "iotgw.te", POLICY_DIR + "iotgw.if"),
-               make("test", "SUITE=selinux"))),
+              "SELinux tests (iotgw.te/.if raw-rule types, permissive gate)",
+              (make("test", "SUITE=selinux"),)),
         Check("kernel-fragment-gate", "host", "kernel fragment gate tests",
               (make("test", "SUITE=kernel"),)),
         Check("boot-scripts", "host", "OTA/preinit/sshd script tests",
@@ -98,6 +84,8 @@ CHECKS = {
               (make("test", "SUITE=preflight"),)),
         Check("host-tools", "host", "TPM store and SSH helper tests",
               (make("test", "SUITE=host-tools"),)),
+        Check("agent-workflow", "host", "agent evidence tool tests",
+              (make("test", "SUITE=agent-workflow"),)),
         Check("tooling", "host", "commit-msg hook, make shell/stack and preflight command tests",
               (make("test", "SUITE=tooling"),)),
         Check("refpolicy-compile", "bitbake",
@@ -114,11 +102,15 @@ CHECKS = {
     )
 }
 
-BOOT_SCRIPTS = {
+# Layer files the boot suite's tests read (scripts/ota|preinit|sshd/tests).
+BOOT_SOURCES = (
     LAYER + "recipes-ota/rauc/files/bundle-hooks-fit.sh",
+    LAYER + "recipes-ota/iotgw-boot-guard/files/",
     LAYER + "recipes-support/iotgw-preinit/files/iotgw-preinit.sh",
     LAYER + "recipes-connectivity/openssh/files/iotgw-sshd-keys.sh",
-}
+    LAYER + "recipes-security/iotgw-firewall/files/nftables.conf",
+    LAYER + "recipes-security/iotgw-nftables/files/",
+)
 # Host helpers that log in to a gateway through scripts/lib/host-ssh.sh.
 HOST_SSH_SCRIPTS = {
     "scripts/run-target-checks.sh",
@@ -156,20 +148,23 @@ def classify(path):
     p = path
     if p.startswith(LAYER + "recipes-security/refpolicy/"):
         keys |= {"selinux-policy", "refpolicy-compile"}
-    if p.startswith("scripts/selinux/"):
+    if p.startswith("scripts/selinux/") or p == LAYER + "classes/iotgw-rootfs.bbclass":
         keys.add("selinux-policy")
     if (p.startswith(LAYER + "recipes-kernel/linux/")
             or p == LAYER + "classes/iotgw-kernel-fragments.bbclass"
             or p.startswith("scripts/kernel/")):
         keys |= {"kernel-fragment-gate", "kernel-configure"}
-    if p in BOOT_SCRIPTS or p.startswith(("scripts/ota/", "scripts/preinit/", "scripts/sshd/")):
+    if p.startswith(BOOT_SOURCES + ("scripts/ota/", "scripts/preinit/", "scripts/sshd/",
+                                    "scripts/fit-signing/tests/conftest.py")):
         keys.add("boot-scripts")
     if p.startswith("scripts/sbom-cve/"):
         keys.add("sbom-cve")
-    if p.startswith("scripts/fit-signing/"):
+    if p.startswith(("scripts/fit-signing/", LAYER + "scripts/")):
         keys.add("sign-fit")
     if p.startswith("scripts/agent-build/"):
         keys.add("agent-build")
+    if p.startswith("scripts/agent-workflow/"):
+        keys.add("agent-workflow")
     if p.startswith("scripts/preflight/"):
         keys.add("preflight")
     if p.startswith(("scripts/tpm/", "scripts/lib/")) or p in HOST_SSH_SCRIPTS:
@@ -217,7 +212,8 @@ def shell_syntax_targets(paths):
         if not f.is_file():
             continue
         try:
-            first = f.open("rb").readline()
+            with f.open("rb") as fh:
+                first = fh.readline()
         except OSError:
             continue
         if p.endswith(".sh") or first.startswith((b"#!/bin/sh", b"#!/bin/bash",
@@ -266,8 +262,7 @@ def run(argv):
             return 2
         stack = subprocess.run(make("-s", "stack"), cwd=REPO, check=True,
                                capture_output=True, text=True).stdout.strip()
-        argv = (os.environ.get("KAS", "kas"), "shell", stack, "-c",
-                toggle_prefix(os.environ) + argv[1])
+        argv = (os.environ.get("KAS", "kas"), "shell", stack, "-c", argv[1])
     print("  $ " + " ".join(argv), flush=True)
     return subprocess.run(argv, cwd=REPO).returncode
 
