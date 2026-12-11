@@ -9,7 +9,6 @@ whole on-screen DX-Stream path that the desktop lab image exists to provide.
 Every coordinate is derived from the constants below; none is eyeballed.
 
     python3 docs/diagrams/build_dxm1_pipeline.py
-    python3 -c "import cairosvg" || pip install cairosvg   # for the PNG fallback
 """
 import re
 
