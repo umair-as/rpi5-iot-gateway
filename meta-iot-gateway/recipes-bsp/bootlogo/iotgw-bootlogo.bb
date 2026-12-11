@@ -17,7 +17,7 @@ do_install() {
 
 FILES:${PN} = "/boot/splash.bmp"
 
-# Make splash.bmp available in DEPLOY_DIR_IMAGE so boot.vfat assembly can pick it up
+# Make splash.bmp available in DEPLOY_DIR_IMAGE for the RAUC bootfiles archive
 do_deploy() {
     install -d ${DEPLOYDIR}
     install -m 0644 ${UNPACKDIR}/meshiot-logo.bmp ${DEPLOYDIR}/splash.bmp
