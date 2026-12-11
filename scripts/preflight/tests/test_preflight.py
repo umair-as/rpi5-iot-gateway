@@ -4,6 +4,7 @@ import fcntl
 import importlib.util
 import os
 import pathlib
+import re
 import subprocess
 
 import pytest
@@ -22,17 +23,16 @@ L = "meta-iot-gateway/"
     (L + "recipes-kernel/linux/files/fragments/desktop.cfg", {"kernel-fragment-gate", "kernel-configure"}),
     (L + "classes/iotgw-kernel-fragments.bbclass", {"kernel-fragment-gate", "kernel-configure", "parse"}),
     (L + "recipes-ota/rauc/files/bundle-hooks-fit.sh", {"boot-scripts", "recipe-patch"}),
-    ("scripts/sbom-cve/cve-report.py", {"sbom-cve"}),
-    ("scripts/fit-signing/sign_fit.py", {"sign-fit"}),
+    (L + "recipes-ota/iotgw-boot-guard/files/iotgw-fit-anchor.sh", {"boot-scripts", "recipe-patch"}),
+    (L + "recipes-security/iotgw-firewall/files/nftables.conf", {"boot-scripts", "recipe-patch", "parse"}),
+    (L + "classes/iotgw-rootfs.bbclass", {"selinux-policy", "parse"}),
+    (L + "scripts/slot_fits.py", {"sign-fit"}),
+    ("scripts/fit-signing/tests/conftest.py", {"sign-fit", "boot-scripts"}),
     ("scripts/agent-build/agent-build.py", {"agent-build"}),
-    ("scripts/preflight/preflight.py", {"preflight"}),
-    ("scripts/tpm/tpm-encrypted-store-dev.sh", {"host-tools"}),
-    ("scripts/lib/host-ssh.sh", {"host-tools"}),
     ("scripts/run-target-checks.sh", {"host-tools"}),
     ("scripts/deepx/dxm1-push-model.sh", {"host-tools"}),
     ("scripts/selinux/policy-trial.sh", {"selinux-policy", "host-tools"}),
     ("scripts/hooks/commit-msg", {"tooling"}),
-    ("scripts/tests/test_makefile.py", {"tooling"}),
     ("Makefile", {"tooling"}),
     (L + "conf/distro/iotgw.conf", {"parse"}),
     ("kas/desktop.yml", {"parse"}),
@@ -42,6 +42,17 @@ L = "meta-iot-gateway/"
 ])
 def test_classify(path, expected):
     assert pf.classify(path) == expected
+
+
+def test_every_make_test_directory_selects_its_suite():
+    mk = (pf.REPO / "Makefile").read_text()
+    found = re.findall(r"^TEST_([a-z-]+)\s*:=(.*)$", mk, re.MULTILINE)
+    suites = re.search(r"^TEST_SUITES\s*:=(.*)$", mk, re.MULTILINE).group(1).split()
+    assert sorted(s for s, _ in found) == sorted(suites)
+    for suite, dirs in found:
+        for d in dirs.split():
+            argvs = [cmd for k in pf.classify(d + "test_x.py") for cmd in pf.CHECKS[k].cmds]
+            assert ("make", "--no-print-directory", "test", f"SUITE={suite}") in argvs, d
 
 
 def test_recipe_names_from_bbappend_and_packagegroups_skipped():

@@ -40,6 +40,8 @@ to read the result.
 
    A targeted task replaces `parse` (BitBake parses everything first anyway).
    The kernel configure runs with the default (dev) kas composition only.
+   Feature toggles exported in the shell (`IOTGW_ENABLE_*`) are not applied
+   to these targeted tasks; set them in `kas/local.yml`.
    Prod tier fragments need a separate configure, from `make shell IMAGE=prod`: `bitbake virtual/kernel -c configure`.
 
 ## Read the result
@@ -65,5 +67,6 @@ neverallows and file-context aliasing, which no compiler run proves.
 
 When a new host test suite is added, add it to the Makefile (`TEST_<suite>`
 and `TEST_SUITES`; it runs as `make test SUITE=<suite>`) and a mapping rule
-in `scripts/preflight/preflight.py` (`CHECKS` and `classify`).
-Add a case for it to `scripts/preflight/tests/test_preflight.py`.
+in `scripts/preflight/preflight.py` (`CHECKS` and `classify`). A missing
+mapping fails the `TEST_*` reachability test in
+`scripts/preflight/tests/test_preflight.py`; no new case is needed.
