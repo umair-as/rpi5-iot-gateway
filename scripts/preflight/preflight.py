@@ -61,8 +61,14 @@ KAS_SHELL = "kas-shell"
 PN_RE = re.compile(r"^[a-z0-9][a-z0-9.+_-]*$")
 
 
-def kas_task(command):
-    return (KAS_SHELL, command)
+# Recipes whose runtime dependencies exist only in the desktop composition
+# (iotgw-dx-demo -> weston-init, dx-stream-sample): do_patch resolves them,
+# so in the dev stack it fails with "Nothing RPROVIDES".
+DESKTOP_ONLY_PNS = frozenset({"iotgw-dx-demo"})
+
+
+def kas_task(command, image=None):
+    return (KAS_SHELL, command, image) if image else (KAS_SHELL, command)
 
 
 CHECKS = {
@@ -260,7 +266,8 @@ def run(argv):
             print("preflight: KAS_WORK_DIR is unset; run `make preflight` or "
                   "source scripts/env.sh first", file=sys.stderr)
             return 2
-        stack = subprocess.run(make("-s", "stack"), cwd=REPO, check=True,
+        selector = (f"IMAGE={argv[2]}",) if len(argv) > 2 else ()
+        stack = subprocess.run(make("-s", "stack", *selector), cwd=REPO, check=True,
                                capture_output=True, text=True).stdout.strip()
         argv = (os.environ.get("KAS", "kas"), "shell", stack, "-c", argv[1])
     print("  $ " + " ".join(argv), flush=True)
@@ -295,9 +302,13 @@ def main(argv=None):
         bad = [pn for pn in pns if not PN_RE.match(pn)]
         if bad:
             raise SystemExit(f"preflight: refusing unexpected recipe names: {bad}")
+        # One do_patch per composition: desktop-only recipes cannot resolve in dev.
+        groups = ((None, [pn for pn in pns if pn not in DESKTOP_ONLY_PNS]),
+                  ("desktop", [pn for pn in pns if pn in DESKTOP_ONLY_PNS]))
         checks["recipe-patch"] = Check(
             "recipe-patch", "bitbake", CHECKS["recipe-patch"].what + ": " + " ".join(pns),
-            (kas_task("bitbake " + " ".join(pns) + " -c patch"),))
+            tuple(kas_task("bitbake " + " ".join(g) + " -c patch", image)
+                  for image, g in groups if g))
         if len(pns) > 10:
             print(f"note: do_patch spans {len(pns)} recipes and recreates their WORKDIRs; "
                   "narrow with --base REF or --paths")

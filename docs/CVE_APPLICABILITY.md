@@ -217,7 +217,8 @@ none says "true, and we accept it".
 
 | Statement | Home |
 |---|---|
-| Recipe-wide version/identity facts (`fixed-version`, `cpe-incorrect`, `disputed`, `upstream-wontfix`) | that recipe's `.bbappend` `CVE_STATUS` |
+| Recipe-wide version/identity facts (`fixed-version`, `cpe-incorrect`, `disputed`) | that recipe's `.bbappend` `CVE_STATUS` |
+| `upstream-wontfix` | that recipe's `.bbappend` `CVE_STATUS`, only for code that is not applicable: OE maps it to *Ignored*, so a report exports "not affected" for it. An applicable, deliberately open finding stays `vulnerable-investigating` |
 | Cross-recipe fan-out over one upstream project | the distro CVE include, **`cpe:`-scoped, always** |
 | Kernel version-range facts | the generated kernel exclusion include — regenerate, never hand-edit |
 | Kernel hand dispositions (config, platform) | a separate, tracked hand-maintained include beside it |
