@@ -208,13 +208,12 @@ and operator runbooks call it directly.
 
 ```bash
 uv run python scripts/fit-signing/sign_fit.py sign-fit       --profile NAME --fit PATH     [--verify] [--rewrite-only]
-uv run python scripts/fit-signing/sign_fit.py sign-bootfiles --profile NAME --archive PATH [--force]  [--verify]
 uv run python scripts/fit-signing/sign_fit.py sign-slot-fits --profile NAME --image NAME --deploy-dir DIR --archive PATH [--force]
 uv run python scripts/fit-signing/sign_fit.py verify         --fit PATH --dtb PATH         [--fit-check-sign-path PATH]
 uv run python scripts/fit-signing/sign_fit.py print-profile  --profile NAME                [--profile-config PATH]
 ```
 
-`sign-fit`, `sign-bootfiles` and `sign-slot-fits` invoke
+`sign-fit` and `sign-slot-fits` invoke
 `mkimage -F -N pkcs11 -k <profile.uri>` under the hood; `verify` calls
 `fit_check_sign` against a supplied DTB for a real RSA signature check
 (distinct from the structural `--verify` flag, which only inspects
@@ -248,12 +247,23 @@ Override the config file path with `--profile-config <path>` or the
 `IOTGW_FIT_SIGNING_PROFILES` environment variable. Individual fields
 can be overridden with `--key-name-hint`, `--uri`, `--engine-conf`,
 `--signer-alias`, and `--pkcs11-module`.
+A relative `engine_conf` in a profile file resolves against the repo
+root, whatever directory the tool runs from; `~` and absolute paths are
+taken as given, and a relative `--engine-conf` stays relative to the
+current directory.
 `--print-profile` resolves a profile (with overrides applied) and
 prints it without signing — useful for diagnostics.
 
 For release/audit runs, pass `--provenance <path>` to write a redacted
 JSON signing-result document. Inline PKCS#11 PIN material such as
-`pin-value=...` is replaced before it reaches the JSON. Pass
+`pin-value=...` is replaced before it reaches the JSON, but the URI is
+also mkimage's `-k` argument, so an inline PIN is readable from
+`/proc/<pid>/cmdline` while signing. Leave it out of the URI: enter it
+when engine_pkcs11 prompts, or, for unattended signing such as the
+SoftHSM tests, set `PIN = <pin>` in the `[pkcs11_section]` of the engine
+config. Do that for dev/test tokens only, never for the YubiKey release
+profile, which must keep prompting; the engine config then holds a
+plaintext PIN and should be mode 0600. Pass
 `--pkcs11-preflight --pkcs11-module <module.so>` when you want the tool
 to enumerate the token with `pkcs11-tool --list-slots` before mutating
 the FIT/archive; module paths are host-specific, so they are normally
@@ -286,8 +296,18 @@ make sign-slot-fits-softhsm
 # token is on the host.
 make test SUITE=sign-fit
 
-# Run the full suite including SoftHSM integration tests. Requires
-# `softhsm2` + `libengine-pkcs11-openssl` on the host.
+# Require the signing tools: tests that need SoftHSM/engine_pkcs11,
+# fit_check_sign/fdt_add_pubkey, the slot-FIT bench tools (mkimage,
+# dumpimage, dtc, fdtget, fdtput, veritysetup, mkfs.ext4, openssl) or
+# the FIT rewrite tools (dtc, fdtget, fdtput, mkimage) fail, naming
+# the missing tool, instead of skipping. Needs `softhsm2`, `opensc`,
+# `libengine-pkcs11-openssl`, `cryptsetup`, `e2fsprogs`,
+# `device-tree-compiler`, `u-boot-tools`, `openssl`, and
+# fit_check_sign/fdt_add_pubkey (on PATH, IOTGW_FIT_CHECK_SIGN/
+# IOTGW_FDT_ADD_PUBKEY, or a built u-boot-tools-native under
+# KAS_BUILD_DIR). The suite includes the build FIT gate's
+# (iotgw-fit-gate.py) accept/reject cases; SUITE=boot applies the same
+# rule to the boot-guard tests.
 make test SUITE=sign-fit SOFTHSM=1
 ```
 
@@ -350,7 +370,8 @@ pkcs11-tool --module "$SOFTHSM_MOD" --token-label iotgw-fit-dev \
     --keypairgen --key-type rsa:2048 \
     --label iotgw-fit-softhsm-dev --id 01
 
-# 4. OpenSSL engine_pkcs11 config.
+# 4. OpenSSL engine_pkcs11 config. PIN keeps the dev PIN out of every
+#    argv; the file then holds it in plaintext, hence mode 0600.
 cat > "$SOFTHSM_BASE/fit/openssl-engine.cnf" <<EOF
 openssl_conf = openssl_init
 
@@ -364,14 +385,16 @@ pkcs11 = pkcs11_section
 engine_id = pkcs11
 dynamic_path = /usr/lib/x86_64-linux-gnu/engines-3/pkcs11.so
 MODULE_PATH = $SOFTHSM_MOD
+PIN = 1234
 init = 0
 EOF
+chmod 600 "$SOFTHSM_BASE/fit/openssl-engine.cnf"
 
 # 5. Self-sign a cert against the on-token key (no private key on disk).
 OPENSSL_CONF="$SOFTHSM_BASE/fit/openssl-engine.cnf" \
 openssl req -new -x509 \
     -engine pkcs11 -keyform engine \
-    -key "pkcs11:object=iotgw-fit-softhsm-dev;type=private;pin-value=1234" \
+    -key "pkcs11:object=iotgw-fit-softhsm-dev;type=private" \
     -days 3650 \
     -subj "/CN=iotgw-fit-softhsm-dev/O=iotgw-dev" \
     -out "$SOFTHSM_BASE/fit/iotgw-fit-softhsm-dev.crt"
@@ -385,7 +408,9 @@ The default profile expects the engine config at
 cert at `keys/dev/softhsm/fit/iotgw-fit-softhsm-dev.crt`. To use a
 different layout, copy `scripts/fit-signing/fit-signing-profiles.yml` to a vault
 location, edit the SoftHSM profile, and export
-`IOTGW_FIT_SIGNING_PROFILES=<path>`.
+`IOTGW_FIT_SIGNING_PROFILES=<path>`. A relative `engine_conf` in a
+profile file resolves against the repo root, not the vault copy's
+directory, so use absolute paths in a vault copy.
 
 ## DTB trust rotation: file key → YubiKey
 
@@ -627,11 +652,10 @@ With runtime dm-verity, what U-Boot boots is a per-slot FIT,
 dm-verity table, and the bundle's OTA install hook (`bundle-hooks-fit.sh`)
 writes the one matching the slot it installs as `/boot/fitImage-a` or
 `-b`. The generic `fitImage` inside `bootfiles-fit.tar.gz` is not installed
-by that hook, so re-signing it (`sign_fit.py sign-bootfiles`) does **not**
-make a release bundle bootable. The slot FITs have to be re-signed:
-`make sign-slot-fits-yk` (see
+by that hook, so it plays no part in making a release bundle bootable. The
+slot FITs have to be re-signed: `make sign-slot-fits-yk` (see
 [Runtime dm-verity: signing the slot FITs](#runtime-dm-verity-signing-the-slot-fits)).
-Neither command touches the FITs baked into the WIC's boot partition.
+That does not touch the FITs baked into the WIC's boot partition.
 
 The supported release artifact is therefore the **RAUC bundle assembled
 from YubiKey-signed slot FITs**:

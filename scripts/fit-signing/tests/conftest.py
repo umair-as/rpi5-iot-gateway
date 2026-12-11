@@ -16,12 +16,32 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-from typing import Optional
+from typing import NoReturn, Optional
 
 import pytest
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent.parent
 SIGN_FIT_PY = SCRIPTS_DIR / "sign_fit.py"
+REPO_ROOT = SCRIPTS_DIR.parents[1]
+
+# `make test SOFTHSM=1` sets this: a missing SoftHSM/engine_pkcs11 tool,
+# fit_check_sign/fdt_add_pubkey (also for scripts/ota/tests/test_boot_guard.py,
+# which imports these helpers), a slot-FIT bench tool (test_slot_fits.py
+# BENCH_TOOLS) or a FIT rewrite tool (test_sign_fit_unit.py _FDT_TOOLS) then
+# fails the tests that need it instead of skipping them, so a run meant to
+# cover signing cannot pass vacuously.
+REQUIRE_SIGNING_TOOLS_ENV = "IOTGW_REQUIRE_SIGNING_TOOLS"
+
+
+def skip_or_fail_missing(missing: list[str], hint: str) -> NoReturn:
+    """Skip, or fail when IOTGW_REQUIRE_SIGNING_TOOLS=1, naming each missing tool."""
+    if os.environ.get(REQUIRE_SIGNING_TOOLS_ENV, "").strip() == "1":
+        pytest.fail(
+            f"{REQUIRE_SIGNING_TOOLS_ENV}=1 but missing: {', '.join(missing)} ({hint})",
+            pytrace=False,
+        )
+    pytest.skip(f"missing: {', '.join(missing)} ({hint})")
+
 
 SOFTHSM_TOKEN_LABEL = "iotgw-fit-test"
 SOFTHSM_PIN = "1234"
@@ -62,29 +82,27 @@ def _engine_pkcs11_module() -> Optional[str]:
     return _find_module("IOTGW_ENGINE_PKCS11", ENGINE_PKCS11_CANDIDATES)
 
 
-def _softhsm_available() -> bool:
-    if os.environ.get("SOFTHSM_AVAILABLE", "").strip() == "0":
-        return False
-    return (
-        shutil.which("softhsm2-util") is not None
-        and shutil.which("pkcs11-tool") is not None
-        and _softhsm_module() is not None
-        and _engine_pkcs11_module() is not None
-    )
+def _softhsm_missing() -> list[str]:
+    missing = [t for t in ("softhsm2-util", "pkcs11-tool") if shutil.which(t) is None]
+    if _softhsm_module() is None:
+        missing.append("SoftHSM module libsofthsm2.so (IOTGW_SOFTHSM_MODULE)")
+    if _engine_pkcs11_module() is None:
+        missing.append("OpenSSL pkcs11 engine pkcs11.so (IOTGW_ENGINE_PKCS11)")
+    return missing
 
 
 @pytest.fixture(scope="session")
 def softhsm_workspace(tmp_path_factory):
     """Isolated SoftHSM workspace — fresh token store per pytest session.
 
-    Skips the entire test if SoftHSM/engine_pkcs11 aren't usable. The
-    fixture leaves SOFTHSM2_CONF and the tokendir under tmp; pytest's
+    Skips the entire test if SoftHSM/engine_pkcs11 aren't usable (fails it
+    under IOTGW_REQUIRE_SIGNING_TOOLS=1). The fixture leaves SOFTHSM2_CONF and the tokendir under tmp; pytest's
     tmp_path_factory handles teardown.
     """
-    if not _softhsm_available():
-        pytest.skip(
-            "SoftHSM/engine_pkcs11 not available — install softhsm2 + "
-            "libengine-pkcs11-openssl, or set SOFTHSM_AVAILABLE=0 to skip"
+    missing = _softhsm_missing()
+    if missing:
+        skip_or_fail_missing(
+            missing, "install softhsm2 + opensc + libengine-pkcs11-openssl"
         )
 
     work = tmp_path_factory.mktemp("softhsm")
@@ -155,6 +173,9 @@ def softhsm_dev_key(softhsm_workspace):
         capture_output=True,
     )
 
+    # The PIN goes to engine_pkcs11 through its PIN control in the engine
+    # section, so it never appears in an argv (mkimage's or openssl's), which
+    # any local user can read from /proc/<pid>/cmdline.
     engine_conf = work / "openssl-engine.cnf"
     engine_conf.write_text(
         textwrap.dedent(
@@ -171,6 +192,7 @@ def softhsm_dev_key(softhsm_workspace):
             engine_id = pkcs11
             dynamic_path = {softhsm_workspace["engine_pkcs11_module"]}
             MODULE_PATH = {softhsm_workspace["module"]}
+            PIN = {softhsm_workspace["pin"]}
             init = 0
             """
         )
@@ -181,8 +203,7 @@ def softhsm_dev_key(softhsm_workspace):
     cert_path = cert_dir / f"{SOFTHSM_KEY_LABEL}.crt"
     sign_uri = (
         f"pkcs11:token={softhsm_workspace['token_label']};"
-        f"object={SOFTHSM_KEY_LABEL};type=private;"
-        f"pin-value={softhsm_workspace['pin']}"
+        f"object={SOFTHSM_KEY_LABEL};type=private"
     )
     subprocess.run(
         [
@@ -198,11 +219,11 @@ def softhsm_dev_key(softhsm_workspace):
         capture_output=True,
     )
 
-    # Profile config the Python tool can load with --profile-config.
-    # Embed the PIN inline via pin-value= so the test doesn't prompt.
+    # Profile config the Python tool can load with --profile-config. No
+    # inline PIN: engine_conf supplies it, so the test does not prompt.
     profile_uri = (
         f"pkcs11:token={softhsm_workspace['token_label']};"
-        f"object={SOFTHSM_KEY_LABEL};pin-value={softhsm_workspace['pin']}"
+        f"object={SOFTHSM_KEY_LABEL}"
     )
     profile_config = work / "test-profiles.yml"
     profile_config.write_text(
@@ -339,15 +360,9 @@ def fixture_dtb_with_pubkey(tmp_path, softhsm_dev_key):
     )
 
     cert_dir = softhsm_dev_key["cert_path"].parent
-    fdt_add_pubkey = _find_fdt_add_pubkey()
-    if fdt_add_pubkey is None:
-        pytest.skip(
-            "fdt_add_pubkey not found on host or in build sysroot; "
-            "set IOTGW_FIT_CHECK_SIGN/PATH or build u-boot-tools-native first"
-        )
     subprocess.run(
         [
-            fdt_add_pubkey,
+            require_uboot_tool("fdt_add_pubkey"),
             "-a", "sha256,rsa2048",
             "-k", str(cert_dir),
             "-n", softhsm_dev_key["key_label"],
@@ -361,55 +376,50 @@ def fixture_dtb_with_pubkey(tmp_path, softhsm_dev_key):
 
 
 _SYSROOT_GLOBS = (
-    "build/tmp*/sysroots-components/x86_64/u-boot-tools-native/"
+    "tmp*/sysroots-components/x86_64/u-boot-tools-native/"
     "usr/bin/{tool}",
-    "build/tmp*/work/x86_64-linux/u-boot-tools-native/*/"
+    "tmp*/work/x86_64-linux/u-boot-tools-native/*/"
     "recipe-sysroot-native/usr/bin/{tool}",
     # Host tools the target u-boot recipe builds; same binaries.
-    "build/tmp*/work/*/u-boot/*/build/tools/{tool}",
+    "tmp*/work/*/u-boot/*/build/tools/{tool}",
 )
 
 
 def _find_in_build_sysroot(tool: str) -> Optional[str]:
-    project_root = pathlib.Path.cwd()
+    # KAS_BUILD_DIR as the Makefile/env.sh set it; a relative one is
+    # repo-relative, like the default `build`.
+    build_dir = REPO_ROOT / (os.environ.get("KAS_BUILD_DIR", "").strip() or "build")
     for tmpl in _SYSROOT_GLOBS:
-        for c in sorted(project_root.glob(tmpl.format(tool=tool))):
+        for c in sorted(build_dir.glob(tmpl.format(tool=tool))):
             if c.is_file():
                 return str(c)
     return None
 
 
-def _find_fdt_add_pubkey() -> Optional[str]:
-    """Mirror sign_fit.py's discovery: PATH → env → project build sysroot."""
-    env = os.environ.get("IOTGW_FDT_ADD_PUBKEY", "").strip()
+def find_uboot_tool(tool: str) -> Optional[str]:
+    """fit_check_sign or fdt_add_pubkey: IOTGW_<TOOL> env → PATH → build tree
+    (as sign_fit.py does for fit_check_sign). Distro u-boot-tools lack both."""
+    env = os.environ.get(f"IOTGW_{tool.upper()}", "").strip()
     if env and pathlib.Path(env).is_file():
         return env
-    on_path = shutil.which("fdt_add_pubkey")
-    if on_path:
-        return on_path
-    return _find_in_build_sysroot("fdt_add_pubkey")
+    return shutil.which(tool) or _find_in_build_sysroot(tool)
 
 
-def _find_fit_check_sign() -> Optional[str]:
-    """Equivalent discovery for fit_check_sign."""
-    env = os.environ.get("IOTGW_FIT_CHECK_SIGN", "").strip()
-    if env and pathlib.Path(env).is_file():
-        return env
-    on_path = shutil.which("fit_check_sign")
-    if on_path:
-        return on_path
-    return _find_in_build_sysroot("fit_check_sign")
+def require_uboot_tool(tool: str) -> str:
+    """find_uboot_tool, or skip (fail under IOTGW_REQUIRE_SIGNING_TOOLS=1)."""
+    path = find_uboot_tool(tool)
+    if path is None:
+        skip_or_fail_missing(
+            [tool],
+            f"not on PATH or in the build tree; set IOTGW_{tool.upper()} "
+            "or build u-boot-tools-native",
+        )
+    return path
 
 
 @pytest.fixture
-def fit_check_sign_tool() -> str:
-    tool = _find_fit_check_sign()
-    if tool is None:
-        pytest.skip(
-            "fit_check_sign not found on host or in build sysroot; "
-            "build u-boot-tools-native or set IOTGW_FIT_CHECK_SIGN"
-        )
-    return tool
+def checker() -> str:
+    return require_uboot_tool("fit_check_sign")
 
 
 # ---------------------------------------------------------------------------
