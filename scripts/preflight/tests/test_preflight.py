@@ -134,3 +134,16 @@ def test_no_changed_paths_warns(monkeypatch, capsys):
     monkeypatch.setattr(pf, "changed_paths", lambda base: [])
     assert pf.main(["--plan"]) == 0
     assert "WARNING: no changed paths" in capsys.readouterr().out
+
+
+def test_recipe_patch_runs_desktop_only_recipes_in_the_desktop_stack(capsys, monkeypatch):
+    monkeypatch.setattr(pf, "build_dir_busy", lambda: None)
+    ran = []
+    monkeypatch.setattr(pf, "run", lambda argv: ran.append(tuple(argv)) or 0)
+    d = L + "recipes-support/iotgw-deepx/files/x"
+    assert pf.main(["--bitbake", "--paths", d]) == 0
+    desktop = [a for a in ran if len(a) > 2]
+    dev = [a for a in ran if len(a) == 2]
+    assert desktop and desktop[0][2] == "desktop" and "iotgw-dx-demo" in desktop[0][1]
+    assert dev and all("iotgw-dx-demo " not in a[1] + " " for a in dev)
+    assert "iotgw-dx-demo-probe" in dev[0][1]
