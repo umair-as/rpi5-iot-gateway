@@ -17,6 +17,14 @@ spec.loader.exec_module(pf)
 L = "meta-iot-gateway/"
 
 
+@pytest.fixture(autouse=True)
+def own_host_lock(tmp_path, monkeypatch):
+    """Never the real host lock: a build may hold it while these tests run."""
+    lock = tmp_path / "host.lock"
+    monkeypatch.setenv("IOTGW_AGENT_BUILD_HOST_LOCK", str(lock))
+    return lock
+
+
 @pytest.mark.parametrize("path, expected", [
     (L + "recipes-security/refpolicy/files/policy/iotgw.te", {"selinux-policy", "refpolicy-compile"}),
     ("scripts/selinux/policy-raw-type-check.py", {"selinux-policy"}),
@@ -86,12 +94,41 @@ def test_build_dir_busy(tmp_path, monkeypatch):
 def test_bitbake_tier_refused_when_busy(tmp_path, monkeypatch):
     monkeypatch.setenv("KAS_BUILD_DIR", str(tmp_path))
     ran = []
-    monkeypatch.setattr(pf, "run", lambda argv: ran.append(argv) or 0)
+    monkeypatch.setattr(pf, "run", lambda argv, **_: ran.append(argv) or 0)
     with (tmp_path / "bitbake.lock").open("a") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
         rc = pf.main(["--bitbake", "--paths", L + "conf/distro/iotgw.conf"])
     assert rc == 3
     assert not any("parse" in a for argv in ran for a in argv)
+
+
+def test_bitbake_tier_refused_while_the_host_lock_is_held(own_host_lock, monkeypatch, capsys):
+    monkeypatch.setattr(pf, "build_dir_busy", lambda: None)
+    ran = []
+    monkeypatch.setattr(pf, "run", lambda argv, **_: ran.append(argv) or 0)
+    with pf.acquire_host_lock(own_host_lock):
+        assert pf.main(["--bitbake", "--paths", L + "conf/distro/iotgw.conf"]) == 3
+    assert "host lock" in capsys.readouterr().err
+    assert not ran
+    assert pf.main(["--bitbake", "--paths", L + "conf/distro/iotgw.conf"]) == 0
+    assert ran
+
+
+def test_bitbake_tier_holds_the_host_lock_while_its_tasks_run(own_host_lock, monkeypatch):
+    monkeypatch.setattr(pf, "build_dir_busy", lambda: None)
+    held = []
+    monkeypatch.setattr(pf, "run", lambda argv, **_: held.append(pf.lock_held(own_host_lock)) or 0)
+    assert pf.main(["--bitbake", "--paths", L + "conf/distro/iotgw.conf"]) == 0
+    assert held and all(held)
+    assert not pf.lock_held(own_host_lock)
+
+
+def test_host_lock_path_does_not_follow_the_session_environment(tmp_path, monkeypatch):
+    monkeypatch.delenv("IOTGW_AGENT_BUILD_HOST_LOCK")
+    default = pf.host_lock_path()
+    for name in ("XDG_RUNTIME_DIR", "HOME", "TMPDIR"):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    assert pf.host_lock_path() == default
 
 
 def test_changed_paths_default_base_is_the_merge_base(tmp_path, monkeypatch):
@@ -139,7 +176,7 @@ def test_no_changed_paths_warns(monkeypatch, capsys):
 def test_recipe_patch_runs_desktop_only_recipes_in_the_desktop_stack(capsys, monkeypatch):
     monkeypatch.setattr(pf, "build_dir_busy", lambda: None)
     ran = []
-    monkeypatch.setattr(pf, "run", lambda argv: ran.append(tuple(argv)) or 0)
+    monkeypatch.setattr(pf, "run", lambda argv, **_: ran.append(tuple(argv)) or 0)
     d = L + "recipes-support/iotgw-deepx/files/x"
     assert pf.main(["--bitbake", "--paths", d]) == 0
     desktop = [a for a in ran if len(a) > 2]

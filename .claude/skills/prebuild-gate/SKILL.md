@@ -33,10 +33,10 @@ to read the result.
    ```
    Before running it, confirm that no other agent or operator owns the build
    directory. If another session is building in this checkout, ask the
-   operator first. The script also refuses (exit 3) while a BitBake server
-   holds `build/bitbake.lock` or an `agent-build.py` run holds
-   `build/.agent-build.lock`. Treat
-   that as "wait", **never** as "remove the lock".
+   operator first. The script also refuses (exit 3) while an
+   `agent-build.py` run holds the host lock or a BitBake server holds
+   `build/bitbake.lock`, and holds the host lock itself while its tasks run
+   (so run it directly, not in the launcher). Treat that as "wait", **never** as "remove the lock".
 
    A targeted task replaces `parse` (BitBake parses everything first anyway).
    The kernel configure runs with the default (dev) kas composition only.

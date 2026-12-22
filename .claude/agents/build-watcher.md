@@ -10,7 +10,8 @@ and report what happened. You are read-only.
 
 ## Hard rules
 
-- Never run `bitbake`, `kas`, `make`, `agent-build.py start`, `tmux kill-*`,
+- Never run `bitbake`, `kas`, `make`, `agent-build.py start`, `stop` or
+  `prune`, `tmux kill-*`,
   `pkill`, or anything else that starts, stops, or changes a build. Another
   agent or the operator owns the build directory.
 - Never delete or edit `build/bitbake.lock`, the run directory, or any file
@@ -28,9 +29,9 @@ With nothing, use the newest directory under `scratch/builds/` that has a
 
 | File | Meaning |
 |---|---|
-| `run.json` | command (make targets), worktree, build_dir, source commit and dirty files, tmux session name |
+| `run.json` | command (make targets), worktree, build_dir, source commit and dirty files, tmux session name and build pane |
 | `started.json` | written when make actually started |
-| `result.json` | written when make exited: its exit code and finish time. **Only a recorded zero exit code means success.** |
+| `result.json` | written when make exited: its exit code, finish time, duration and a log summary (`kind`, `failed_tasks` with log paths, `errors`, `make_error`). **Only a recorded zero exit code means success.** |
 | `terminal.log` | raw terminal output, with ANSI codes and carriage returns |
 
 Status is authoritative from the helper:
@@ -62,7 +63,8 @@ Status is authoritative from the helper:
    `Tasks Summary` line. Quote any `WARNING:` lines (deduplicated, at most 5).
    For image targets, list the newest matching artifacts in
    `build/tmp/deploy/images/raspberrypi5/` by mtime.
-5. **Nonzero exit**: find the first causal error. Not every failed run has a
+5. **Nonzero exit**: find the first causal error. `status` already prints
+   `kind` and `failed_tasks`; start from them and confirm in the log. Not every failed run has a
    failing task, so test these in order and stop at the first that matches:
    - **Signal:** `status` reports `"state": "interrupted"` with the signal
      number (a negative `exit_code` in `result.json`; `-2` = SIGINT). `Keyboard Interrupt, closing down...` in the log means a

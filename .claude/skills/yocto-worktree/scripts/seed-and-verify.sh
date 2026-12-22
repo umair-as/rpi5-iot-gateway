@@ -21,11 +21,9 @@
 # Observed 2026-08-31: a worktree seeded off an older commit reverted the main
 # checkout's layers mid-build and cost ~3900 tasks of cold compile.
 #
-# scripts/env.sh alone does NOT protect you here. It derives KAS_WORK_DIR from
-# its own location, which would be worktree-local, but it honours a pre-set
-# value (`${KAS_WORK_DIR:-...}`) — so a shell that already carries the main
-# checkout's export keeps pointing at the main .kas/. This script therefore
-# sets both variables explicitly before sourcing it.
+# scripts/env.sh and the Makefile pin both variables to the worktree when they
+# run in one. A branch older than that rule honours an inherited value instead,
+# so this script also sets them explicitly.
 #
 # Usage (from the MAIN checkout root):
 #   .claude/skills/yocto-worktree/scripts/seed-and-verify.sh <worktree-dir>
@@ -33,7 +31,7 @@
 #
 # Exit codes:
 #   0  seeded; layer checkout isolated to this worktree, and DL_DIR /
-#      SSTATE_DIR resolve outside the worktree's build/
+#      SSTATE_DIR exist outside the worktree
 #   1  usage / missing prerequisites (fix before building)
 #   2  cache verification failed — do NOT start a build
 
@@ -73,10 +71,10 @@ cd "$WT" || die "cannot cd into $WT"
 [ -f scripts/env.sh ] || die "$WT has no scripts/env.sh — not a checkout of this repo?"
 
 # Isolate the layer checkout and build dir to THIS worktree before doing
-# anything that runs kas. Setting them explicitly overrides any value inherited
-# from a shell that previously sourced env.sh in the main checkout; env.sh's
-# `${VAR:-default}` would otherwise preserve that inherited value and aim this
-# worktree's kas at the main checkout's .kas/.
+# anything that runs kas, whatever the calling shell exported.
+for path in .kas build; do
+    [ ! -L "$path" ] || die "$PWD/$path is a symlink; expected a worktree-local directory"
+done
 export KAS_WORK_DIR="$PWD/.kas"
 export KAS_BUILD_DIR="$PWD/build"
 mkdir -p "$KAS_WORK_DIR" || die "cannot create $KAS_WORK_DIR"
@@ -102,13 +100,23 @@ echo "$vars"
 # A cache dir under this worktree's own build/ means local.yml did not take
 # effect (bitbake fell back to ${TOPDIR}-relative defaults) — cold build.
 bad=0
+ROOT=$(pwd -P)
 for v in DL_DIR SSTATE_DIR; do
     val=$(printf '%s\n' "$vars" | sed -n "s/^$v=\"\(.*\)\"$/\1/p")
     case $val in
-        "")             echo "ERROR: $v not set"; bad=1 ;;
-        "$PWD"/build/*) echo "ERROR: $v=$val is inside the worktree build dir — shared cache NOT wired"; bad=1 ;;
-        *)              echo "OK: $v=$val" ;;
+        "") echo "ERROR: $v not set"; bad=1; continue ;;
+        /*) val=$(realpath -m -- "$val") ;;
+        *)  echo "ERROR: $v=$val is not an absolute path"; bad=1; continue ;;
     esac
+    case $val in
+        "$ROOT"|"$ROOT"/*) echo "ERROR: $v=$val is inside the worktree — shared cache NOT wired"; bad=1; continue ;;
+    esac
+    # An unmounted cache drive leaves a path that looks right and holds nothing.
+    if [ -d "$val" ]; then
+        echo "OK: $v=$val"
+    else
+        echo "ERROR: $v=$val does not exist (cache drive not mounted?)"; bad=1
+    fi
 done
 [ "$bad" -eq 0 ] || exit 2
 # Mirror alternates are an optimisation, not a correctness requirement, so
@@ -123,6 +131,5 @@ echo "shared caches wired, layer checkout isolated — safe to build"
 echo "  isolated: KAS_WORK_DIR=$KAS_WORK_DIR"
 echo "  isolated: KAS_BUILD_DIR=$KAS_BUILD_DIR"
 echo
-echo "Every kas/make/bitbake call in this worktree MUST carry those two"
-echo "exports. They are not persisted anywhere — a fresh shell that sources"
-echo "scripts/env.sh without them can inherit the main checkout's .kas/."
+echo "make and scripts/env.sh select both again in every shell; a raw kas call"
+echo "still needs \`. scripts/env.sh\` first."
