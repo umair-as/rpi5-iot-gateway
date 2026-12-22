@@ -9,9 +9,10 @@ Two tiers:
   host     pytest suites and source checks. No BitBake. Always run.
   bitbake  one targeted task per affected area (refpolicy compile, kernel
            configure, or a parse). Run only with --bitbake. Refused while
-           another build holds the build directory: BitBake takes
-           build/bitbake.lock, and agent-build.py holds
-           build/.agent-build.lock for its whole run.
+           another build runs: agent-build.py holds the host lock
+           (scripts/agent-build/host_lock.py) and build/.agent-build.lock for
+           its whole run, and BitBake takes build/bitbake.lock. This tier
+           holds the host lock itself while its tasks run.
 
 Changed paths default to everything since the merge base with origin/main
 (else main): the branch's commits, uncommitted changes and untracked files.
@@ -21,7 +22,7 @@ Usage:
   scripts/preflight/preflight.py [--plan] [--bitbake] [--base REF] [--paths P ...]
 
 Exit status: 0 all selected checks passed (or --plan), 1 a check failed,
-3 --bitbake refused because the build directory is busy.
+3 --bitbake refused because another build runs.
 """
 
 import argparse
@@ -34,6 +35,9 @@ import sys
 from dataclasses import dataclass
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts/agent-build"))
+from host_lock import HostBuildBusy, acquire_host_lock, host_lock_path  # noqa: E402
+
 LAYER = "meta-iot-gateway/"
 
 
@@ -259,7 +263,13 @@ def build_dir_busy():
     return None
 
 
-def run(argv):
+def refuse_bitbake(reason):
+    print(f"\npreflight: bitbake tier refused: {reason}", file=sys.stderr)
+    print("  Coordinate with whoever owns the build; never remove the lock.", file=sys.stderr)
+    return 3
+
+
+def run(argv, pass_fds=()):
     if argv[0] == KAS_SHELL:
         # Without it kas clones every layer into the repo root (AGENTS.md).
         if not os.environ.get("KAS_WORK_DIR"):
@@ -271,7 +281,7 @@ def run(argv):
                                capture_output=True, text=True).stdout.strip()
         argv = (os.environ.get("KAS", "kas"), "shell", stack, "-c", argv[1])
     print("  $ " + " ".join(argv), flush=True)
-    return subprocess.run(argv, cwd=REPO).returncode
+    return subprocess.run(argv, cwd=REPO, pass_fds=pass_fds).returncode
 
 
 def main(argv=None):
@@ -346,15 +356,18 @@ def main(argv=None):
             failed.append(c.key)
 
     if args.bitbake and bb:
-        busy = build_dir_busy()
-        if busy:
-            print(f"\npreflight: bitbake tier refused: {busy}", file=sys.stderr)
-            print("  Coordinate with whoever owns the build; never remove the lock.", file=sys.stderr)
-            return 3
-        for c in bb:
-            print(f"\n== {c.key}", flush=True)
-            if any(run(list(cmd)) != 0 for cmd in c.cmds):
-                failed.append(c.key)
+        try:
+            host_lock = acquire_host_lock(host_lock_path())
+        except (HostBuildBusy, OSError) as exc:
+            return refuse_bitbake(exc)
+        with host_lock:
+            busy = build_dir_busy()
+            if busy:
+                return refuse_bitbake(busy)
+            for c in bb:
+                print(f"\n== {c.key}", flush=True)
+                if any(run(list(cmd), pass_fds=(host_lock.fileno(),)) != 0 for cmd in c.cmds):
+                    failed.append(c.key)
 
     print("\npreflight: " + ("FAILED: " + ", ".join(failed) if failed else "all selected checks passed"))
     return 1 if failed else 0

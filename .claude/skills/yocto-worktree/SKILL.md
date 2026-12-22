@@ -49,7 +49,8 @@ The script copies `kas/local.yml` into the worktree, pins
 `KAS_WORK_DIR`/`KAS_BUILD_DIR` to worktree-local paths, then resolves
 `DL_DIR`/`SSTATE_DIR` through kas (sourcing `scripts/env.sh` — agent
 shells don't get direnv) and fails if the checkout is not inside the
-worktree or if either cache points inside the worktree's own `build/`.
+worktree, or if either cache is inside the worktree or does not exist (an
+unmounted cache drive).
 
 ### What may be shared, and what must never be
 
@@ -61,12 +62,10 @@ worktree or if either cache points inside the worktree's own `build/`.
 | `KAS_WORK_DIR` | **NEVER** | The layer **checkout**. Two kas runs sharing it check the layers out to *different pins*, and the second silently rewrites the first's metadata mid-build. |
 | `KAS_BUILD_DIR` | **NEVER** | One `bitbake.lock` per build tree. |
 
-**Sourcing `scripts/env.sh` is not sufficient protection.** It derives
-`KAS_WORK_DIR` from its own location — which would be worktree-local —
-but it honours a pre-set value (`${KAS_WORK_DIR:-…}`). A shell that
-already carries the main checkout's export keeps pointing at the main
-`.kas/`. Export both variables explicitly, in every shell, before any
-`kas`/`make`/`bitbake` call in a worktree:
+`scripts/env.sh`, the Makefile and the build launcher pin `KAS_WORK_DIR` and
+`KAS_BUILD_DIR` to the worktree they run in, whatever the shell inherited. A raw
+`kas` call without `. scripts/env.sh` gets neither, and a branch older than
+that rule honours an inherited value: there, export both explicitly first.
 
 ```bash
 export KAS_WORK_DIR="$PWD/.kas" KAS_BUILD_DIR="$PWD/build"

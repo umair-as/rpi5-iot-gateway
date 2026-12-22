@@ -10,11 +10,16 @@ UV  ?= uv
 # enforced. An absent ref-dir falls back to full clones. It is host-specific:
 # set it in the gitignored scripts/env.local.sh or export it yourself.
 # KAS_WORK_DIR keeps layer clones out of the repo root; KAS_BUILD_DIR keeps the
-# bitbake build dir at ./build. Both may be overridden (isolated worktrees and
-# the agent-build launcher rely on that).
+# bitbake build dir at ./build. Both may be overridden, except in a linked
+# worktree (.git is a file there), which always uses its own: a value inherited
+# from another checkout's shell would run this source in that checkout's trees.
 KAS_REPO_REF_DIR ?=
 KAS_WORK_DIR     ?= $(CURDIR)/.kas
 KAS_BUILD_DIR    ?= $(CURDIR)/build
+ifeq ($(shell test -f '$(CURDIR)/.git' && echo linked),linked)
+override KAS_WORK_DIR  := $(CURDIR)/.kas
+override KAS_BUILD_DIR := $(CURDIR)/build
+endif
 export KAS_WORK_DIR KAS_BUILD_DIR
 ifneq ($(strip $(KAS_REPO_REF_DIR)),)
 export KAS_REPO_REF_DIR
