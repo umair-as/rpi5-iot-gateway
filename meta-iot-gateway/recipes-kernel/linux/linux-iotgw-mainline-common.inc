@@ -72,6 +72,13 @@ KERNEL_DEVICETREE:raspberrypi5 = "broadcom/bcm2712-rpi-5-b.dtb"
 SRC_URI:append = "${@' file://0001-rtc-rtc-rpi-add-simple-RTC-driver-for-Raspberry-Pi.patch' if d.getVar('IOTGW_ENABLE_RPI_RTC') == '1' else ''}"
 SRC_URI:append = "${@' file://0002-arm64-dts-broadcom-bcm2712-add-rpi-rtc-node.patch' if d.getVar('IOTGW_ENABLE_RPI_RTC') == '1' else ''}"
 SRC_URI:append = " file://0005-arm64-dts-broadcom-bcm2712-add-avs-thermal-zone.patch"
+# Fan header: the RP1 PWM driver, its device tree node, and the fan as a
+# cooling device with trips in the thermal zone the patch above adds.
+SRC_URI:append = " \
+    file://0012-pwm-rp1-add-RP1-PWM-controller-driver.patch \
+    file://0013-arm64-dts-broadcom-rpi-5-add-RP1-PWM-node.patch \
+    file://0014-arm64-dts-broadcom-bcm2712-rpi-5-b-add-fan-cooling.patch \
+"
 SRC_URI:append = "${@' file://0006-drivers-char-broadcom-add-vcio-mailbox-userspace-driver.patch' if d.getVar('IOTGW_ENABLE_VCIO') == '1' else ''}"
 SRC_URI:append = "${@' file://0007-arm64-dts-broadcom-bcm2712-rpi-5-b-add-ramoops-reserved-memory.patch' if d.getVar('IOTGW_ENABLE_PSTORE_PERSIST_EFFECTIVE') == '1' else ''}"
 # Fixed MMC numbering: the SD card is mmc0 whatever the probe order, so
@@ -115,6 +122,10 @@ SRC_URI:append = " \
 # thermal-rpi5.cfg is a recipe-specific fragment; SRC_URI is derived from
 # IOTGW_KERNEL_FRAGMENTS by iotgw-kernel-fragments.bbclass.
 IOTGW_KERNEL_FRAGMENTS:append = " thermal-rpi5.cfg"
+
+# Drivers for the fan header; the udev rule that keeps the fan off at cooling
+# state 0 is in udev-rules-rpi.bbappend.
+IOTGW_KERNEL_FRAGMENTS:append = " fan-rpi5.cfg"
 
 # BCM2712 PCIe host bridge built in rather than modular. Unconditional: this is
 # board-level correctness, not a feature. See the fragment for the boot-ordering

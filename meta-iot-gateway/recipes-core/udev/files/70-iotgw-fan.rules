@@ -1,0 +1,5 @@
+# Raspberry Pi 5 fan: pwm-fan's default off-mode (pwm1_enable=1) disables the
+# PWM at cooling state 0. A disabled RP1 channel drives its line low, which the
+# inverted-polarity fan reads as full speed. Mode 2 keeps the PWM running at 0%
+# duty, which holds the line at its inactive (high) level: fan off.
+ACTION=="add", SUBSYSTEM=="hwmon", ATTR{name}=="pwmfan", ATTR{pwm1_enable}="2"
