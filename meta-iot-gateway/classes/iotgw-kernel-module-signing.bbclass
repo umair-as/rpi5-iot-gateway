@@ -15,7 +15,9 @@
 #       install:
 #               $(MAKE) -C $(KERNEL_DIR) M=$(MODULE_DIR) ... modules_install
 #
-# So the .ko is already signed by the time do_install finishes. An earlier
+# So the .ko is already signed by the time do_install finishes. do_package then
+# strips it and re-signs it (the oe-core backport carried in rpi5.yml); both
+# points are verified, see iotgw-kernel-module-sig-verify.bbclass. An earlier
 # version of this class signed it a SECOND time with sign-file. That was wrong:
 # two signing authorities for one artifact, with no one owning the outcome.
 # Kbuild is the authority; this class is the gate that proves Kbuild did its
@@ -55,44 +57,13 @@
 #    changing, not a proof that every sstate object used the current key.
 
 inherit module
-
-IOTGW_MODULE_SIG_MAGIC ?= "~Module signature appended~"
+inherit iotgw-kernel-module-sig-verify
 
 do_install[vardeps] += "IOTGW_MODULE_SIG_MAGIC"
 
+# Pre-strip check: proves Kbuild signed the module at modules_install. The
+# post-strip check on what actually ships is added by
+# iotgw-kernel-module-sig-verify.bbclass -- see there for why both exist.
 do_install:append() {
-    iotgw_verify_kernel_module_signatures
-}
-
-iotgw_verify_kernel_module_signatures() {
-    found=0
-    unsigned=""
-    for ko in $(find "${D}" -type f -name '*.ko'); do
-        found=$(expr $found + 1)
-        # A signed module ends with EXACTLY this 28-byte trailer
-        # (27 chars + newline). Compare at the exact offset rather than
-        # grepping a window near EOF: a substring search would also pass on a
-        # module that merely CONTAINS the text somewhere in its tail, which
-        # proves proximity, not a well-formed signature.
-        if [ "$(tail -c 28 "$ko" | tr -d '\n')" != "${IOTGW_MODULE_SIG_MAGIC}" ]; then
-            unsigned="$unsigned $ko"
-        fi
-    done
-
-    if [ "$found" -eq 0 ]; then
-        bbfatal "module signature check: no .ko files found under ${D}." \
-                "Either the module did not build or its install path changed;" \
-                "passing silently here would ship an unusable package."
-    fi
-
-    if [ -n "$unsigned" ]; then
-        bbfatal "module signature check: UNSIGNED module(s):$unsigned" \
-                "This kernel runs CONFIG_MODULE_SIG_FORCE=y, so these would" \
-                "install correctly and then fail to load with EKEYREJECTED." \
-                "Expected Kbuild's CONFIG_MODULE_SIG_ALL to sign them during" \
-                "modules_install — check that this recipe's install target" \
-                "actually routes through modules_install."
-    fi
-
-    bbnote "module signature check: $found module(s) carry a signature trailer"
+    iotgw_check_module_signatures "${D}" "do_install" 1
 }

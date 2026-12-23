@@ -1,0 +1,76 @@
+From ed031798713009f165f66e89ca4abaf029bdea60 Mon Sep 17 00:00:00 2001
+From: Anis Bougrine <anis.bougrine10@gmail.com>
+Date: Thu, 27 Aug 2026 01:34:13 +0200
+Subject: [PATCH 1/4] kernel: re-sign kernel modules after package stripping
+ process
+
+Fixes [YOCTO #12927]
+
+Currently, signed kernel modules are not stripped in order to preserve
+their valid signatures. See commit 4c47e5f.
+
+Therefore, this commit makes kernel modules stripped and correctly
+signed. Two options are possible:
+
+    - Strip the kernel modules after installation and before signing.
+    - Re-sign the kernel modules after stripping and before package splitting.
+
+The first option was rejected because debug symbols would be dropped early
+in the build workflow, which may impact the SPDX process.
+
+The second option is adopted because it does not impact the build flow.
+
+Reported-by: Ross Burton <ross.burton@arm.com>
+Signed-off-by: Anis Bougrine <anis.bougrine10@gmail.com>
+Signed-off-by: Mathieu Dubois-Briand <mathieu.dubois-briand@bootlin.com>
+Signed-off-by: Richard Purdie <richard.purdie@linuxfoundation.org>
+(cherry picked from commit c4dd28c7d102497a3851c867eb6a0ae1bcfff2ca)
+
+Upstream-Status: Backport [https://git.openembedded.org/openembedded-core/commit/?id=c4dd28c7d102497a3851c867eb6a0ae1bcfff2ca]
+---
+ .../kernel-module-split.bbclass               | 25 +++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/meta/classes-recipe/kernel-module-split.bbclass b/meta/classes-recipe/kernel-module-split.bbclass
+index 75ed696b72..c1ae319a2f 100644
+--- a/meta/classes-recipe/kernel-module-split.bbclass
++++ b/meta/classes-recipe/kernel-module-split.bbclass
+@@ -35,6 +35,11 @@ modprobedir ??= "${@bb.utils.contains('DISTRO_FEATURES', 'systemd', '${nonarch_b
+ 
+ KERNEL_SPLIT_MODULES ?= "1"
+ PACKAGESPLITFUNCS =+ "split_kernel_module_packages"
++# Order matters:
++# 1. Strip the modules
++# 2. Re-sign the modules (if enabled)
++# 3. Split the packages
++PACKAGESPLITFUNCS =+ "post_strip_kernel_modules_signing"
+ 
+ KERNEL_MODULES_META_PACKAGE ?= "${@ d.getVar("KERNEL_PACKAGE_NAME") or "kernel" }-modules"
+ 
+@@ -42,6 +47,26 @@ KERNEL_MODULE_PACKAGE_PREFIX ?= ""
+ KERNEL_MODULE_PACKAGE_SUFFIX ?= "-${KERNEL_VERSION}"
+ KERNEL_MODULE_PROVIDE_VIRTUAL ?= "1"
+ 
++# This function supports both in-tree and out-of-tree modules.
++post_strip_kernel_modules_signing(){
++    # Read .config values to determine if module auto-signing is enabled
++    is_modules="$(${STAGING_KERNEL_DIR}/scripts/config --file ${KBUILD_OUTPUT}/.config --state MODULES)"
++    is_module_sig="$(${STAGING_KERNEL_DIR}/scripts/config --file ${KBUILD_OUTPUT}/.config --state MODULE_SIG)"
++    is_module_sig_all="$(${STAGING_KERNEL_DIR}/scripts/config --file ${KBUILD_OUTPUT}/.config --state MODULE_SIG_ALL)"
++
++    if [ "$is_modules" = "y" ] && [ "$is_module_sig" = "y" ] && [ "$is_module_sig_all" = "y" ]; then
++        # Sign modules under ${PKGD}, with M= if out-of-tree module.
++        # Out-of-tree module Makefiles invoke the kernel Makefile by appending M= (the module directory) to MAKEFLAGS.
++        # However, they usually do not provide a modules_sign target. Therefore, the kernel modules_sign target has to
++        # be invoked manually after retrieving M= variable from package source code Makefile.
++        oe_runmake \
++            -C ${KBUILD_OUTPUT}  \
++            MODLIB=${PKGD}${nonarch_base_libdir}/modules/${KERNEL_VERSION} \
++            ${@'M=%s' % oe.kernel_module.get_ext_mod(d) if not "virtual/kernel" in d.getVar('PROVIDES') else ''} \
++            modules_sign
++    fi
++}
++
+ python split_kernel_module_packages () {
+     import re
+ 

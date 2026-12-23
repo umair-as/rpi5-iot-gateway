@@ -29,9 +29,11 @@ local_conf_header:
     # *.sbom-cve-check.*.json files.
     RM_WORK_EXCLUDE += "iot-gw-image-base iot-gw-image-dev iot-gw-image-desktop iot-gw-image-prod"
 
-    # The upstream fragment only enables compiled-source SPDX metadata for
-    # pn-linux-yocto. This distro uses a custom mainline FIT kernel provider,
-    # so apply the same CVE/SBOM treatment to that recipe.
+    # List the compiled sources of the kernel, so the scanner can close a CVE
+    # whose files were never built. Safe only while every signed module has a
+    # source list (YOCTO #12927 backport); otherwise it hides CVEs in shipped
+    # module code. The check: docs/KERNEL_CVE_APPLICABILITY.md, "The
+    # compiled-source blind spot".
     SPDX_INCLUDE_COMPILED_SOURCES:pn-linux-iotgw-mainline = "1"
 
   cve_db_pin: |

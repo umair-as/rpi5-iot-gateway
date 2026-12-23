@@ -1,11 +1,16 @@
 # Latest 5.8 patch release. The layer pins a 5.8.3-dev snapshot taken just
 # after v5.8.2; v5.8.10 is the same branch plus its security and bug-fix
 # releases (dependencies are vendored, so only the revision moves).
-# CVE-2026-57231.patch is part of v5.8.10 and no longer applies.
+# The CVE-2026-57231 and CVE-2026-94603 patches are part of v5.8.10 and no
+# longer apply.
 # Remove this block once the layer's podman recipe reaches v5.8.10.
 SRCREV = "eacf7fc89d8980899f687f53f657ae40e2597954"
 PV = "5.8.10"
-SRC_URI:remove = "file://CVE-2026-57231.patch;patchdir=src/import"
+SRC_URI:remove = " \
+    file://CVE-2026-57231.patch;patchdir=src/import \
+    file://CVE-2026-94603-01.patch;patchdir=src/import \
+    file://CVE-2026-94603-02.patch;patchdir=src/import \
+"
 
 # CVE_STATUS — narrowly-evidenced VEX for sbom-cve-check matches.
 #
