@@ -17,6 +17,10 @@
 # key). Readers: rauc_t and the unconfined domains; see policy/iotgw.te.
 /data/ota/certs/device\.key(\.new)?	--	system_u:object_r:iotgw_ota_key_t:s0
 
+# Certificate of the device's TPM key. Reader: rauc_t, in builds with TPM
+# streaming only; see policy/iotgw_rauc_tpm.te.
+/data/ota/certs/device-tpm\.crt	--	system_u:object_r:iotgw_ota_cert_t:s0
+
 # RAUC runtime state under data-directory=/data/.
 /data/central\.raucs	--	system_u:object_r:rauc_var_lib_t:s0
 /data/rauc-events\.log.*	--	system_u:object_r:rauc_var_lib_t:s0

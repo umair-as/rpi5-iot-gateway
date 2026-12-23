@@ -41,6 +41,19 @@ files_type(iotgw_ota_inbox_t)
 type iotgw_ota_key_t;
 files_type(iotgw_ota_key_t)
 
+# Certificate of the device's TPM key (/data/ota/certs/device-tpm.crt,
+# file_contexts.local). Its own type, so that rauc_t can be given this one file
+# instead of everything labelled var_lib_t. Only the iotgw_rauc_tpm module
+# grants that. A copy made by an administrator gets the type by its name.
+type iotgw_ota_cert_t;
+files_type(iotgw_ota_cert_t)
+optional_policy(`
+	gen_require(`
+		type sysadm_t;
+	')
+	files_var_lib_filetrans(sysadm_t, iotgw_ota_cert_t, file, "device-tpm.crt")
+')
+
 # Mounter of the volatile-binds overlays (mount-copybind for /var/lib,
 # /var/cache, /var/spool, /srv). overlayfs checks every access through an
 # overlay a second time as the task that mounted it, so the mounter must hold

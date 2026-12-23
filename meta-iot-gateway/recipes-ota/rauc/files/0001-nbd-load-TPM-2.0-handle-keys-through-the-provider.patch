@@ -1,0 +1,117 @@
+From: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 11:00:00 +0000
+Subject: [PATCH] nbd: load TPM 2.0 handle keys through the OpenSSL provider
+
+The gateway keeps its OTA login key in the TPM as a persistent object and uses
+it through the tpm2 OpenSSL provider, for the update check and for RAUC's
+bundle download. Such a key has no file: it is named by its handle. RAUC's
+tls-key only knows files and pkcs11: URIs, and the PKCS#11 way would need a
+second key store and a PIN on the device.
+
+Accept handle:0x<handle> and tell libcurl to load the key with the tpm2
+provider, as "curl --engine tpm2 --key-type PROV" does. The provider name and
+the handle form are fixed to this gateway's setup; a general solution would let
+the configuration choose the provider.
+
+Such a curl handle owns the OpenSSL library context of the connections it
+opened. The streaming helper frees its curl handle after each request while
+the connection stays in use, so keep these handles until the connections are
+closed. This also saves loading the provider for every request.
+
+Files and pkcs11: URIs take the same path as before.
+
+Upstream-Status: Inappropriate [product specific — gateway TPM2 provider and persistent-handle authentication policy]
+Signed-off-by: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+---
+ src/nbd.c | 44 ++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 38 insertions(+), 6 deletions(-)
+
+diff --git a/src/nbd.c b/src/nbd.c
+index 273fcc3..0133d33 100644
+--- a/src/nbd.c
++++ b/src/nbd.c
+@@ -315,7 +315,8 @@ struct RaucNBDContext {
+ 	guint64 data_size;
+ 	gchar *url;
+ 	gchar *tls_cert; /* local file or PKCS#11 URI */
+-	gchar *tls_key; /* local file or PKCS#11 URI */
++	gchar *tls_key; /* local file, PKCS#11 URI or TPM 2.0 handle URI */
++	GPtrArray *idle_easy; /* curl handles kept for reuse, see release_curl() */
+ 	gchar *tls_ca; /* local file */
+ 	gboolean tls_no_verify;
+ 	struct curl_slist *headers_slist;
+@@ -447,15 +448,43 @@ static size_t header_cb(char *buffer, size_t size, size_t nitems, void *userdata
+ 	return nitems;
+ }
+ 
++static gboolean uses_tpm2_provider(const struct RaucNBDContext *ctx)
++{
++	return ctx->tls_key && g_str_has_prefix(ctx->tls_key, "handle:");
++}
++
++/* A curl handle which loaded an OpenSSL provider owns the library context used
++ * by the connections it opened. These connections stay in the multi handle and
++ * serve later transfers, so the handle must not be freed before them. Reusing
++ * it also avoids loading the provider for each transfer. */
++static void release_curl(struct RaucNBDContext *ctx, CURL *easy)
++{
++	if (!uses_tpm2_provider(ctx)) {
++		curl_easy_cleanup(easy);
++		return;
++	}
++
++	curl_easy_reset(easy); /* keeps the provider and drops pointers to the transfer */
++	if (!ctx->idle_easy)
++		ctx->idle_easy = g_ptr_array_new_with_free_func(curl_easy_cleanup);
++	g_ptr_array_add(ctx->idle_easy, easy);
++}
++
+ static void prepare_curl(struct RaucNBDTransfer *xfer)
+ {
+ 	CURLcode code = 0;
+ 	CURLcode tunnel_code = 0;
+ 	g_assert_null(xfer->easy);
+ 
+-	xfer->easy = curl_easy_init();
+-	if (!xfer->easy)
+-		g_error("unexpected error from curl_easy_init in %s", G_STRFUNC);
++	if (xfer->ctx->idle_easy && xfer->ctx->idle_easy->len > 0) {
++		xfer->easy = g_ptr_array_steal_index_fast(xfer->ctx->idle_easy, xfer->ctx->idle_easy->len - 1);
++	} else {
++		xfer->easy = curl_easy_init();
++		if (!xfer->easy)
++			g_error("unexpected error from curl_easy_init in %s", G_STRFUNC);
++		if (uses_tpm2_provider(xfer->ctx) && curl_easy_setopt(xfer->easy, CURLOPT_SSLENGINE, "tpm2") != CURLE_OK)
++			g_error("failed to load the OpenSSL provider 'tpm2' for the TLS key");
++	}
+ 
+ 	code |= curl_easy_setopt(xfer->easy, CURLOPT_ERRORBUFFER, xfer->errbuf);
+ 
+@@ -472,6 +501,8 @@ static void prepare_curl(struct RaucNBDTransfer *xfer)
+ #else
+ 			code |= curl_easy_setopt(xfer->easy, CURLOPT_SSLKEYTYPE, "PROV");
+ #endif
++		} else if (uses_tpm2_provider(xfer->ctx)) {
++			code |= curl_easy_setopt(xfer->easy, CURLOPT_SSLKEYTYPE, "PROV");
+ 		}
+ 		code |= curl_easy_setopt(xfer->easy, CURLOPT_SSLKEY, xfer->ctx->tls_key);
+ 	}
+@@ -877,7 +908,7 @@ static gboolean finish_request(struct RaucNBDContext *ctx, struct RaucNBDTransfe
+ 
+ 	if (xfer->easy) {
+ 		curl_multi_remove_handle(ctx->multi, xfer->easy);
+-		curl_easy_cleanup(xfer->easy);
++		release_curl(ctx, xfer->easy);
+ 		xfer->easy = NULL;
+ 	}
+ 
+@@ -1043,7 +1074,8 @@ out:
+ 	g_clear_pointer(&ctx.connect, r_stats_free);
+ 	g_clear_pointer(&ctx.starttransfer, r_stats_free);
+ 	g_clear_pointer(&ctx.total, r_stats_free);
+-	curl_multi_cleanup(ctx.multi);
++	curl_multi_cleanup(ctx.multi); /* closes the connections */
++	g_clear_pointer(&ctx.idle_easy, g_ptr_array_unref);
+ 	g_clear_pointer(&ctx.headers_slist, curl_slist_free_all);
+ 	g_clear_pointer(&ctx.initial_headers_slist, curl_slist_free_all);
+ 	g_message("nbd server exiting");

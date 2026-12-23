@@ -24,9 +24,11 @@ SRC_URI += " \
 
 S = "${UNPACKDIR}"
 
+IOTGW_RAUC_STREAMING_KEY_MODE ?= "file"
 IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "file"
 IOTGW_RAUC_PKCS11_USES_TPM2 ?= "0"
-IOTGW_RAUC_STREAMING_TLS_KEY = "${@bb.utils.contains('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE', 'pkcs11', d.getVar('IOTGW_RAUC_PKCS11_TLS_KEY') or '', '/etc/ota/device.key', d)}"
+IOTGW_RAUC_STREAMING_TLS_KEY = "${@{'pkcs11': d.getVar('IOTGW_RAUC_PKCS11_TLS_KEY') or '', 'tpm': d.getVar('IOTGW_OTA_TPM_KEY_URI') or ''}.get(d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE'), '/etc/ota/device.key')}"
+IOTGW_RAUC_STREAMING_TLS_CERT = "${@d.getVar('IOTGW_OTA_TPM_CERT') if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm' else '/etc/ota/device.crt'}"
 # Slot type of the two root slots. Runtime dm-verity: the slot receives the
 # ext4+hash-tree image, which RAUC has to write as an opaque `raw` block image.
 IOTGW_RAUC_ROOTFS_SLOT_TYPE = "raw"
@@ -70,10 +72,35 @@ do_install() {
         esac
     fi
 
+    case "${IOTGW_RAUC_STREAMING_KEY_MODE}" in
+        file|tpm|pkcs11) ;;
+        *) bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE must be file, tpm or pkcs11, not '${IOTGW_RAUC_STREAMING_KEY_MODE}'." ;;
+    esac
+
+    # An image that asks for the TPM key but cannot use it would refuse every
+    # streaming install, so stop here instead of falling back to the file key.
+    if [ "${IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE}" = "tpm" ]; then
+        if [ "${IOTGW_ENABLE_TPM_SLB9672}" != "1" ] || [ "${IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS}" != "1" ]; then
+            bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE = \"tpm\" needs IOTGW_ENABLE_TPM_SLB9672 = \"1\" and IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS = \"1\" (kas/tpm.yml)."
+        fi
+        if [ "${IOTGW_NEED_TPM_POLICY}" != "1" ]; then
+            bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE = \"tpm\" needs IOTGW_NEED_TPM_POLICY = \"1\": the ota user must be in the iotgwtpm group."
+        fi
+        # The SELinux policy lets RAUC read this file only.
+        if [ "${IOTGW_RAUC_STREAMING_TLS_CERT}" != "/data/ota/certs/device-tpm.crt" ]; then
+            bbfatal "RAUC TPM streaming needs IOTGW_OTA_TPM_CERT = \"/data/ota/certs/device-tpm.crt\", not '${IOTGW_RAUC_STREAMING_TLS_CERT}'."
+        fi
+        case "${IOTGW_RAUC_STREAMING_TLS_KEY}" in
+            handle:0x*) ;;
+            *) bbfatal "IOTGW_OTA_TPM_KEY_URI must be handle:0x<handle> for RAUC streaming, not '${IOTGW_RAUC_STREAMING_TLS_KEY}'." ;;
+        esac
+    fi
+
     install -d ${D}${sysconfdir}/rauc
     # Render system.conf from template using bundle-compatible
     sed -e "s|@COMPATIBLE@|${RAUC_BUNDLE_COMPATIBLE}|g" \
         -e "s|@TLS_KEY@|${IOTGW_RAUC_STREAMING_TLS_KEY}|g" \
+        -e "s|@TLS_CERT@|${IOTGW_RAUC_STREAMING_TLS_CERT}|g" \
         -e "s|@ROOTFS_SLOT_TYPE@|${IOTGW_RAUC_ROOTFS_SLOT_TYPE}|g" \
         -e "s|@BUNDLE_FORMATS@|${IOTGW_RAUC_BUNDLE_FORMATS}|g" \
         ${UNPACKDIR}/iotgw-system.conf > ${D}${sysconfdir}/rauc/system.conf

@@ -235,13 +235,14 @@ local_conf_header:
     # - ota-updater uses TPM key handle URI instead of /etc/ota/device.key
     # - ota-certs allows keyless cert provisioning (device.crt + ca.crt)
     # IOTGW_ENABLE_OTA_TPM_MTLS = "1"
-    # IOTGW_OTA_TPM_KEY_URI = "handle:0x81000001"
-    # IOTGW_OTA_TPM_KEY_ENGINE = "tpm2tss"
+    # IOTGW_OTA_TPM_KEY_URI = "handle:0x81000010"
+    # IOTGW_OTA_TPM_KEY_ENGINE = "tpm2"
     # IOTGW_OTA_OPENSSL_CONF = "/etc/ota/openssl-tpm2.cnf"
 
   rauc_pkcs11_streaming: |
-    # RAUC streaming key mode. Default "file"; switch to "pkcs11" once the
-    # TPM-backed device keys are provisioned.
+    # RAUC streaming key mode. Default "file"; switch to "tpm" (the updater's
+    # TPM key) or "pkcs11" once the TPM-backed device keys are provisioned.
+    # IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"
     # IOTGW_RAUC_STREAMING_KEY_MODE = "pkcs11"
     # IOTGW_RAUC_PKCS11_BACKEND = "tpm2"
     # TPM2 preset (defaults in layer):
