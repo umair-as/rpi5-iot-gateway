@@ -133,6 +133,11 @@ RECIPE_DIRS_COVERED = (
     LAYER + "recipes-security/refpolicy/",
     LAYER + "recipes-kernel/linux/",
     LAYER + "recipes-core/images/",
+    # A bundle's do_unpack depends on the finished image, so `-c patch` on it
+    # would build the whole image.
+    LAYER + "recipes-ota/bundles/",
+    # Assembled from deployed artifacts; nothing to patch.
+    LAYER + "recipes-kernel/iotgw-fit-image/",
 )
 RECIPE_DIR_RE = re.compile(r"^(" + re.escape(LAYER) + r"recipes-[^/]+/[^/]+)/")
 

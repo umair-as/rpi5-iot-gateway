@@ -8,7 +8,7 @@
 Usage:
   agent-build.py start [--worktree PATH] <topic> -- <target>... [VAR=value]...
   agent-build.py status <run-dir>
-  agent-build.py wait [--timeout SECONDS] <run-dir>
+  agent-build.py wait [--timeout SECONDS] [--first-failure] <run-dir>
   agent-build.py stop --reason TEXT [--by NAME] <run-dir>
   agent-build.py list [--worktree PATH] [--limit N] [--json]
   agent-build.py prune [--worktree PATH] [--dry-run]
@@ -405,6 +405,8 @@ WAIT_EXIT = {
     "unknown/interrupted": 2,
 }
 WAIT_TIMEOUT_EXIT = 3
+# `wait --first-failure` only: a task failed and BitBake is still finishing others.
+WAIT_FAILURE_EXIT = 4
 
 
 def clean_lines(text):
@@ -466,11 +468,43 @@ FAILED_HEADER = re.compile(r"^Summary: \d+ tasks? failed:")
 FAILED_TASK = re.compile(r"^\s+(\S+:do_\S+)\s*$")
 FAILED_LOG = re.compile(r"^\s+log: (\S+)")
 TASK_ERROR = re.compile(r"^ERROR: Task \((\S+)\) failed")
+FAILURE_LOG = re.compile(r"^ERROR: Logfile of failure stored in: (\S+)")
 DISK_STOP = re.compile(r"disk space monitor action is|No space left on device")
 KAS_FAILED = re.compile(r'Command ".*" failed with error')
 # Not anchored: the terminal echoes ^C in front of make's message.
 MAKE_ERROR = re.compile(r"make(\[\d+\])?: \*\*\* .*")
 ERROR_LINE = re.compile(r"^ERROR: |^\[[\w-]+\] ERROR")
+
+
+def task_failures(log):
+    """Tasks that already failed in a run that has not ended, with their logs.
+
+    BitBake reports a failed task at once but exits only when the tasks beside
+    it have finished, and prints its closing summary after that.
+    """
+    try:
+        data = Path(log).read_bytes()
+    except OSError:
+        return []
+    marks = (b"Logfile of failure stored in: ", b" failed with exit code ")
+    raw = b"\n".join(ln for ln in data.split(b"\n") if any(m in ln for m in marks))
+    logs, failed = [], {}
+    for line in clean_lines(raw.decode("utf-8", "replace")):
+        if m := FAILURE_LOG.match(line):
+            logs.append(m.group(1))
+        elif m := TASK_ERROR.match(line):
+            recipe, _, task = m.group(1).rpartition(":")
+            pn = Path(recipe).stem.split("_")[0]
+            # The log line names no task, and failures can interleave: accept
+            # only a log of the same task under a directory of the same recipe.
+            own = [
+                p
+                for p in logs
+                if Path(p).name.startswith(f"log.{task}.")
+                and any(part.startswith(pn) for part in Path(p).parts)
+            ]
+            failed[m.group(1)] = own[-1] if own else None
+    return [{"task": task, "log": path} for task, path in failed.items()]
 
 
 def summarise_lines(lines, code, interrupted=False):
@@ -591,6 +625,9 @@ def status_of(run):
     if not (run / "started.json").exists():
         return {"state": "starting"}
     state = {"state": "running", "progress": progress(run / "terminal.log")}
+    failures = task_failures(run / "terminal.log")
+    if failures:
+        state["failed_tasks"] = failures
     stop = read_json(run / "stop-request.json")
     if stop:
         state["stop"] = stop
@@ -632,14 +669,20 @@ def status(run):
     print(json.dumps(status_of(run)))
 
 
-def wait(run, timeout, interval=5.0):
-    """Block until the run ends, or timeout. Prints status JSON; returns WAIT_EXIT."""
+def wait(run, timeout, interval=5.0, first_failure=False):
+    """Block until the run ends, or timeout. Prints status JSON; returns WAIT_EXIT.
+
+    With first_failure, also return once a task has failed in a running build.
+    """
     deadline = None if timeout is None else time.monotonic() + timeout
     while True:
         state = status_of(run)
         if state["state"] in WAIT_EXIT:
             print(json.dumps(state))
             return WAIT_EXIT[state["state"]]
+        if first_failure and state.get("failed_tasks"):
+            print(json.dumps(state))
+            return WAIT_FAILURE_EXIT
         if deadline is not None and time.monotonic() >= deadline:
             print(json.dumps(state | {"timeout": True}))
             return WAIT_TIMEOUT_EXIT
@@ -836,6 +879,12 @@ def main():
     waiter.add_argument(
         "--timeout", type=float, default=None, help="seconds; default: no limit"
     )
+    waiter.add_argument(
+        "--first-failure",
+        action="store_true",
+        help="also return, with exit 4, as soon as a task has failed while "
+        "BitBake still finishes the others",
+    )
     waiter.add_argument("--interval", type=float, default=5.0, help=argparse.SUPPRESS)
     waiter.add_argument("run", type=Path)
     stopper = sub.add_parser(
@@ -867,7 +916,7 @@ def main():
     elif args.action == "status":
         status(args.run.resolve())
     elif args.action == "wait":
-        return wait(args.run.resolve(), args.timeout, args.interval)
+        return wait(args.run.resolve(), args.timeout, args.interval, args.first_failure)
     elif args.action == "stop":
         return stop(args.run.resolve(), args.reason, args.by)
     elif args.action == "list":

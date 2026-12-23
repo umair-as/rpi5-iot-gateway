@@ -42,6 +42,11 @@
 #                    that need a host-derived expectation, e.g.
 #                    IOTGW_REMOTE_ENV='IOTGW_DXM1_EXPECT_VERMAGIC=6.18.37-...'
 #
+# One run per device at a time: the checks count SELinux denials on the device,
+# so a second run beside this one would be counted here. It is refused (exit 2);
+# name several checks in one call instead. The lock is per host user and SSH
+# host name; it does not see a run from another machine.
+#
 # Exit status: 0 if every selected check passed; non-zero if any check
 # failed or could not be run (matches each target script's own exit contract).
 
@@ -70,7 +75,7 @@ ALL_CHECKS="platform-smoke ota-fit-slot ota-smoke container-smoke ota-bench expo
 DEFAULT_CHECKS="platform-smoke ota-fit-slot ota-smoke container-smoke exposure"
 
 usage() {
-    sed -nE 's/^# ?//p' "${BASH_SOURCE[0]}" | sed -n '1,44p'
+    sed -nE 's/^# ?//p' "${BASH_SOURCE[0]}" | sed -n '1,49p'
 }
 
 list_checks() {
@@ -144,6 +149,20 @@ for c in $SELECTED; do
     fi
 done
 
+# ssh -G resolves an alias from ssh_config, so alias and address share a lock.
+lock_host=$(ssh -G "${SSH_OPTS[@]}" -l "$SSH_USER" "$TARGET" 2>/dev/null </dev/null | sed -n 's/^hostname //p')
+lock_host=${lock_host:-$TARGET}
+lock_file="${XDG_RUNTIME_DIR:-/tmp}/iotgw-target-checks-$(id -u)-${lock_host//[^A-Za-z0-9._-]/_}.lock"
+if ! exec 9>>"$lock_file"; then
+    printf 'error: cannot open the lock file %s\n' "$lock_file" >&2
+    exit 2
+fi
+if ! flock -n 9; then
+    printf 'error: another target-checks run is using %s\n' "$lock_host" >&2
+    printf 'Wait for it, or name all checks in one call: they run one after the other.\n' >&2
+    exit 2
+fi
+
 printf '== target-checks on %s@%s ==\n' "$SSH_USER" "$TARGET"
 
 overall_rc=0
@@ -167,7 +186,7 @@ for c in $SELECTED; do
             printf "\nIOTGW_DATA_EOF\n)\n"
         fi
         cat "$script"
-    } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${TARGET}" "$REMOTE_CMD"; then
+    } | ssh "${SSH_OPTS[@]}" "${SSH_USER}@${TARGET}" "$REMOTE_CMD" 9>&-; then
         printf '# check %s: PASS\n' "$c"
     else
         rc=$?
