@@ -43,9 +43,16 @@ PACKAGE_ARCH = "${MACHINE_ARCH}"
 # Its build deps (opencv, librdkafka, libeigen from meta-oe; libyuv from
 # meta-deepx-m1 itself) all resolve in the current composition — verified by
 # recipe search — but opencv is a heavy first-time build; budget for it.
+#
+# dx-yolo26 / dx-yolo26-sample: standalone YOLO26 applications (detection,
+# classification, pose, segmentation, depth) with their models and clips. The
+# models are compiled from AGPL-3.0 weights, one more reason the image is not
+# redistributable.
 RDEPENDS:${PN} = " \
     packagegroup-iot-gw-deepx \
     dx-stream \
     dx-stream-sample \
+    dx-yolo26 \
+    dx-yolo26-sample \
     iotgw-dx-demo \
 "

@@ -20,6 +20,10 @@ ExecStart=/usr/libexec/iotgw-dx-demo
 # The sample clip ends (EOS) after ~25 s; relaunching it is the demo loop.
 Restart=always
 RestartSec=3
+# The driver pins a client's tensor buffers against this limit. The 8 MiB
+# default is below one YOLOv5s client (15 MiB); the driver itself caps the
+# system total at 1 GiB.
+LimitMEMLOCK=256M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

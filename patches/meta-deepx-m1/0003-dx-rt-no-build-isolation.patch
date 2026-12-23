@@ -1,0 +1,43 @@
+From 79e7526ef0031bd6fab30beaa1c2e24b83a12091 Mon Sep 17 00:00:00 2001
+From: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:53:30 +0100
+Subject: [PATCH 3/3] dx-rt: do not fetch build dependencies during do_install
+
+do_install runs `pip install .` with --no-deps, which suppresses runtime
+dependency resolution but not build dependency resolution. Without
+--no-build-isolation, pip creates a fresh build environment and downloads
+setuptools and wheel from PyPI. BitBake gives do_install no network, so
+the task fails.
+
+Add --no-build-isolation so pip uses the build backend in the native
+sysroot, and python3-setuptools-native to DEPENDS so it is there.
+
+PIP_NO_BUILD_ISOLATION in the task environment is not a substitute: pip
+still took the isolation path with it exported.
+
+Upstream-Status: Inappropriate [oe specific]
+---
+ recipes-runtime/dx-rt/dx-rt_3.5.1.bb | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/recipes-runtime/dx-rt/dx-rt_3.5.1.bb b/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
+index 8bd4d87..90b4012 100644
+--- a/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
++++ b/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
+@@ -55,7 +55,7 @@ SYSTEMD_AUTO_ENABLE:${PN} = "enable"
+ DEPENDS += "libonnxruntime"
+ DEPENDS += "python3 python3-pybind11"
+ DEPENDS += "python3-native chrpath-native"
+-DEPENDS += "python3-pip-native python3-wheel-native"
++DEPENDS += "python3-pip-native python3-wheel-native python3-setuptools-native"
+ 
+ # ------------------------------------------------------------------
+ # CMake feature toggles to avoid configure failure:
+@@ -226,6 +226,7 @@ do_install:append() {
+     cd ${S}/python_package
+     python3 -m pip install . \
+         --no-deps \
++        --no-build-isolation \
+         --no-cache-dir \
+         --target="${D}${PYTHON_SITEPACKAGES_DIR}"
+ 

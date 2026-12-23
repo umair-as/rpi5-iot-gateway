@@ -13,3 +13,5 @@
 # the mode widened.
 KERNEL=="dxrt*", SUBSYSTEM=="dxrt", OWNER="root", GROUP="dxrt", MODE="0660"
 KERNEL=="dxrt*", OWNER="root", GROUP="dxrt", MODE="0660"
+# Device unit for dxrtd.service.
+KERNEL=="dxrt*", SUBSYSTEM=="dxrt", TAG+="systemd"

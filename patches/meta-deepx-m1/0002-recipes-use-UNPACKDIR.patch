@@ -1,0 +1,150 @@
+From 7a265058bc585713be5a5431d42cc2a367b2abb7 Mon Sep 17 00:00:00 2001
+From: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:53:11 +0100
+Subject: [PATCH 2/3] recipes: take local files and archives from UNPACKDIR
+
+Since oe-core stopped unpacking into WORKDIR, local files and archives
+from SRC_URI are in UNPACKDIR, and S = "${WORKDIR}" is a fatal error.
+Point the dx-rt, dx-stream-sample, dx-yolo26, dx-yolo26-sample and
+libonnxruntime recipes there.
+
+dx-stream passes its own c_args/cpp_args to meson for the postprocess
+libraries, which replaces the cross-file arguments and with them the
+prefix maps. The build path then ends up in the libraries and the
+buildpaths QA check fails. Pass DEBUG_PREFIX_MAP explicitly.
+
+The walnascar branch of the layer carries the same changes for the older
+recipe versions.
+
+Upstream-Status: Inappropriate [oe specific]
+---
+ recipes-runtime/dx-rt/dx-rt_3.5.1.bb                      | 8 ++++----
+ .../dx-stream-sample/dx-stream-sample_1.0.1.bb            | 4 ++--
+ recipes-runtime/dx-stream/dx-stream_3.2.1.bb              | 8 ++++----
+ .../dx-yolo26-sample/dx-yolo26-sample_0.2.1.bb            | 4 ++--
+ recipes-runtime/dx-yolo26/dx-yolo26_0.2.1.bb              | 2 +-
+ recipes-runtime/external/libonnxruntime_1.20.1.bb         | 2 +-
+ 6 files changed, 14 insertions(+), 14 deletions(-)
+
+diff --git a/recipes-runtime/dx-rt/dx-rt_3.5.1.bb b/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
+index e69402f..8bd4d87 100644
+--- a/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
++++ b/recipes-runtime/dx-rt/dx-rt_3.5.1.bb
+@@ -102,8 +102,8 @@ RDEPENDS:${PN}-examples = "${PN}-cli"
+ INSANE_SKIP:${PN} += "installed-vs-shipped"
+ 
+ do_configure:prepend() {
+-    # Copy setup.py from WORKDIR to the python_package folder in the git source
+-    cp ${WORKDIR}/setup_3.5.1.py ${S}/python_package/setup.py
++    # Copy setup.py from UNPACKDIR to the python_package folder in the git source
++    cp ${UNPACKDIR}/setup_3.5.1.py ${S}/python_package/setup.py
+ 
+     # 2. Remove existing pyproject.toml (to prevent conflicts)
+     # -f option: Proceed without error even if the file does not exist
+@@ -151,7 +151,7 @@ do_install:append() {
+     if [ "${DXRT_USE_SYSTEMD}" = "1" ]; then
+         # ---- smarc-rzg3e : systemd service (started by systemctl) ----
+         install -d ${D}${systemd_system_unitdir}
+-        install -m 0644 ${WORKDIR}/dxrt.service ${D}${systemd_system_unitdir}/dxrt.service
++        install -m 0644 ${UNPACKDIR}/dxrt.service ${D}${systemd_system_unitdir}/dxrt.service
+         # Do NOT install /etc/init.d/dxrt-init here: systemd-sysv-generator
+         # would otherwise create a second unit and start dxrtd twice.
+ 
+@@ -198,7 +198,7 @@ EOF
+     else
+         # ---- others (Raspberry Pi etc.) : SysVinit script (unchanged) ----
+         install -d ${D}${sysconfdir}/init.d
+-        install -m 0755 ${WORKDIR}/dxrt-init ${D}${sysconfdir}/init.d/dxrt-init
++        install -m 0755 ${UNPACKDIR}/dxrt-init ${D}${sysconfdir}/init.d/dxrt-init
+ 
+         # Generate shell script for TERMINFO path
+         cat <<EOF > ${D}${sysconfdir}/profile.d/dxrt_env.sh
+diff --git a/recipes-runtime/dx-stream-sample/dx-stream-sample_1.0.1.bb b/recipes-runtime/dx-stream-sample/dx-stream-sample_1.0.1.bb
+index 7259845..8a0d972 100644
+--- a/recipes-runtime/dx-stream-sample/dx-stream-sample_1.0.1.bb
++++ b/recipes-runtime/dx-stream-sample/dx-stream-sample_1.0.1.bb
+@@ -9,7 +9,7 @@ LICENSE = "CLOSED"
+ 
+ SRC_URI = "file://dx-stream-sample_1.0.1.tar.gz;unpack=0"
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ # Defined installation path
+ SAMPLE_DEST_DIR = "/etc/dx-stream-sample"
+@@ -21,7 +21,7 @@ do_install() {
+     # 2. Extract with flags to discard host UID/GID information
+     # --no-same-owner: Don't try to preserve the UID/GID from the tarball
+     # --no-same-permissions: Use default umask for permissions
+-    tar --no-same-owner --no-same-permissions -xf ${WORKDIR}/dx-stream-sample_1.0.1.tar.gz -C ${D}${SAMPLE_DEST_DIR} --strip-components=1
++    tar --no-same-owner --no-same-permissions -xf ${UNPACKDIR}/dx-stream-sample_1.0.1.tar.gz -C ${D}${SAMPLE_DEST_DIR} --strip-components=1
+ 
+     # 3. Explicitly force root ownership just to be safe (Pseudo/Fakeroot handles this)
+     chown -R root:root ${D}${SAMPLE_DEST_DIR}
+diff --git a/recipes-runtime/dx-stream/dx-stream_3.2.1.bb b/recipes-runtime/dx-stream/dx-stream_3.2.1.bb
+index 2af91d5..312c9aa 100644
+--- a/recipes-runtime/dx-stream/dx-stream_3.2.1.bb
++++ b/recipes-runtime/dx-stream/dx-stream_3.2.1.bb
+@@ -85,10 +85,10 @@ do_compile:append() {
+                 --cross-file=${WORKDIR}/meson.cross \
+                 --buildtype=release \
+                 --prefix=/usr \
+-                -Dcpp_args="-I${S}/install/usr/include" \
+-                -Dc_args="-I${S}/install/usr/include" \
+-                -Dcpp_link_args="-L${S}/install/usr/lib/gstreamer-1.0 -L${S}/install/usr/lib" \
+-                -Dc_link_args="-L${S}/install/usr/lib/gstreamer-1.0 -L${S}/install/usr/lib"
++                -Dcpp_args="${DEBUG_PREFIX_MAP} -I${S}/install/usr/include" \
++                -Dc_args="${DEBUG_PREFIX_MAP} -I${S}/install/usr/include" \
++                -Dcpp_link_args="${DEBUG_PREFIX_MAP} -L${S}/install/usr/lib/gstreamer-1.0 -L${S}/install/usr/lib" \
++                -Dc_link_args="${DEBUG_PREFIX_MAP} -L${S}/install/usr/lib/gstreamer-1.0 -L${S}/install/usr/lib"
+ 
+             ninja -C build
+             DESTDIR="${S}/install" ninja -C build install
+diff --git a/recipes-runtime/dx-yolo26-sample/dx-yolo26-sample_0.2.1.bb b/recipes-runtime/dx-yolo26-sample/dx-yolo26-sample_0.2.1.bb
+index 9a6d6d7..af7ecd8 100644
+--- a/recipes-runtime/dx-yolo26-sample/dx-yolo26-sample_0.2.1.bb
++++ b/recipes-runtime/dx-yolo26-sample/dx-yolo26-sample_0.2.1.bb
+@@ -55,7 +55,7 @@ LICENSE = "CLOSED"
+ # host UID/GID and the permissions recorded in the tarball are discarded.
+ SRC_URI = "file://dx-yolo26-sample_${PV}.tar.gz;unpack=0"
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ # 2. Installation path
+ # Same location convention as dx-stream-sample. The applications resolve both their
+@@ -86,7 +86,7 @@ do_install() {
+     #   --no-same-owner        : do not restore the UID/GID stored in the tarball
+     #   --no-same-permissions  : do not restore odd permission bits
+     tar --no-same-owner --no-same-permissions \
+-        -xf ${WORKDIR}/dx-yolo26-sample_${PV}.tar.gz \
++        -xf ${UNPACKDIR}/dx-yolo26-sample_${PV}.tar.gz \
+         -C ${D}${SAMPLE_DEST_DIR} --strip-components=1
+ 
+     # Force root ownership and predictable modes regardless of how the bundle
+diff --git a/recipes-runtime/dx-yolo26/dx-yolo26_0.2.1.bb b/recipes-runtime/dx-yolo26/dx-yolo26_0.2.1.bb
+index a0b050b..46ddead 100644
+--- a/recipes-runtime/dx-yolo26/dx-yolo26_0.2.1.bb
++++ b/recipes-runtime/dx-yolo26/dx-yolo26_0.2.1.bb
+@@ -21,7 +21,7 @@ SRC_URI = "git://github.com/DEEPX-AI/dx_yolo26.git;protocol=https;branch=main"
+ # v0.2.1
+ SRCREV = "48f17e4f25a6324f1dbe413500b32339d45163fa"
+ 
+-S = "${WORKDIR}/git"
++S = "${UNPACKDIR}/${BP}"
+ 
+ # 2. Build-time Dependencies
+ # dx-rt provides libdxrt and the dxrt headers, OpenCV is used for image I/O and
+diff --git a/recipes-runtime/external/libonnxruntime_1.20.1.bb b/recipes-runtime/external/libonnxruntime_1.20.1.bb
+index ea5e0a0..0441ef5 100644
+--- a/recipes-runtime/external/libonnxruntime_1.20.1.bb
++++ b/recipes-runtime/external/libonnxruntime_1.20.1.bb
+@@ -21,7 +21,7 @@ SRC_URI = "https://github.com/microsoft/onnxruntime/releases/download/v${ONNX_VE
+ # SHA256 checksum for selected architecture
+ SRC_URI[onnxruntime.sha256sum] = "ae4fedbdc8c18d688c01306b4b50c63de3445cdf2dbd720e01a2fa3810b8106a"
+ 
+-S = "${WORKDIR}"
++S = "${UNPACKDIR}"
+ 
+ # Only compatible with aarch64
+ COMPATIBLE_MACHINE:aarch64 = "(.*)"

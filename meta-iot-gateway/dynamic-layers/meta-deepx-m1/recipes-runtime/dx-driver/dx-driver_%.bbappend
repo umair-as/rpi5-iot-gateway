@@ -1,17 +1,8 @@
-# --- Version pin ------------------------------------------------------------
-#
-# dx-driver_2.6.0.bb builds the v2.6.0 tip (SRCREV 7074748e) from
-# meta-deepx-m1 189b592 on. v2.6.0 adds dx_link_health.c (PCIe link-health
-# monitoring and recovery) and an MMIO guard against the runtime's first MMIO
-# hitting a disabled BAR (fatal SError). kas/deepx.yml pins the layer at or
-# after that commit; no SRCREV override here.
-
-# LIC_FILES_CHKSUM is unchanged across the bump — LICENSE still md5
-# df0ebe3edba67d21cb2e798ef0ee2905, verified against the v2.6.0 tree, so the
-# recipe's existing checksum stays correct and is deliberately not restated.
+# The driver version comes from the layer pin in kas/deepx.yml; there is no
+# SRCREV override here.
 
 # --- wrynose source-layout port -------------------------------------------
-# Port meta-deepx-m1's dx-driver from its walnascar baseline to wrynose.
+# Port meta-deepx-m1's dx-driver to wrynose.
 #
 # The recipe sets S = "${WORKDIR}/git/modules". Up to and including walnascar
 # that worked because base.bbclass moved unpacked sources into WORKDIR as a
@@ -25,10 +16,10 @@
 #
 # wrynose also changed where the git fetcher puts things: destsuffix now
 # follows the new S default, so the checkout lands at ${UNPACKDIR}/${BP}
-# (dx-driver-2.6.0/), NOT ${UNPACKDIR}/git. Confirmed by running do_unpack and
+# (dx-driver-<version>/), NOT ${UNPACKDIR}/git. Confirmed by running do_unpack and
 # looking, after an earlier guess of ${UNPACKDIR}/git/modules drew:
 #   "the directory ... pointed to by the S variable doesn't exist"
-# Actual layout: sources/dx-driver-2.6.0/{LICENSE,modules/Makefile}
+# Actual layout: sources/dx-driver-<version>/{LICENSE,modules/Makefile}
 S = "${UNPACKDIR}/${BP}/modules"
 
 # LIC_FILES_CHKSUM is "file://../LICENSE", resolved relative to S, so it
@@ -137,7 +128,7 @@ RDEPENDS:${PN} += " \
 
 # --- Raspberry Pi build path ----------------------------------------------
 #
-# v2.6.0 carries BCM2712-specific code behind RPI_BUILD, but upstream gates it
+# The driver carries BCM2712-specific code behind RPI_BUILD, but upstream gates it
 # on a path substring test that CANNOT match a Yocto build
 # (modules/Makefile:15):
 #

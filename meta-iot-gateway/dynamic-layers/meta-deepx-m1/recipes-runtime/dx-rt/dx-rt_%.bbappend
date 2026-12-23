@@ -27,7 +27,7 @@ do_install:append() {
 FILES:${PN}-cli:remove = "${sysconfdir}/init.d/dxrt-init"
 
 # NOTE: the pip build-isolation fix is NOT here. It lives in
-# patches/meta-deepx-m1/0002-dx-rt-no-build-isolation.patch, applied to the
+# patches/meta-deepx-m1/0003-dx-rt-no-build-isolation.patch, applied to the
 # layer by kas, because --no-build-isolation has to go INSIDE upstream's own
 # pip invocation and a bbappend cannot edit the middle of a shell function.
 #
