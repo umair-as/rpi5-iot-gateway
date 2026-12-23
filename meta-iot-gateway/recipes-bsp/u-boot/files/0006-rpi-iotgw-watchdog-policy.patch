@@ -6,15 +6,13 @@ Subject: [PATCH] rpi: env: add explicit IoT Gateway watchdog policy
 Add IoT Gateway watchdog start/stop hooks for builds that enable the
 U-Boot watchdog command and BCM2835 watchdog driver.
 
-The policy is deliberately conservative while Linux/systemd watchdog
-handoff is still under validation:
-
 * start the watchdog at the beginning of the RAUC boot path, covering
   slot selection, bootargs setup, FIT load (fatload), and env save;
-* stop it as the first step of iotgw_exec_fit, before bootm, so the
-  kernel does not inherit an armed watchdog unless a later policy
-  explicitly enables handoff — note this also leaves FIT signature
-  verification (performed by bootm) outside the armed window;
+* start it again as the first step of iotgw_exec_fit, so FIT verification
+  (performed by bootm) and the kernel's way to its watchdog driver get the
+  full timeout. The kernel inherits the running watchdog and feeds it until
+  systemd opens the device or CONFIG_WATCHDOG_OPEN_TIMEOUT expires, so a
+  boot that hangs anywhere resets and uses up a slot attempt;
 * stop it before the intentional all-slots-exhausted halt loop, preserving
   the operator-observable serial recovery endpoint instead of turning that
   state back into a reset loop.
@@ -48,7 +46,7 @@ index bef56777b96..3c3f6e8dc64 100644
 -iotgw_exec_fit=if test -n "${iotgw_fit_conf}"; then bootm ${iotgw_fit_addr_r}#${iotgw_fit_conf} - ${fdt_addr}; else bootm ${iotgw_fit_addr_r} - ${fdt_addr}; fi; echo [IOTGW] bootm returned for slot ${rauc_slot}: marking slot non-bootable; setenv BOOT_${rauc_slot}_LEFT 0; saveenv; reset
 -iotgw_halt=echo [IOTGW][HALT] All RAUC slots exhausted (A_LEFT=${BOOT_A_LEFT} B_LEFT=${BOOT_B_LEFT}); echo [IOTGW][HALT] No bootable FIT image. Out-of-band recovery required (serial console or SD reflash); while itest 1 -eq 1; do sleep 60; echo [IOTGW][HALT] halted; done
 -bootcmd=run iotgw_rauc_select; if test -z "${rauc_slot}"; then run iotgw_halt; fi; run iotgw_set_bootargs; run iotgw_load_boot; saveenv; run iotgw_exec_fit
-+iotgw_exec_fit=run iotgw_wdt_stop; if test -n "${iotgw_fit_conf}"; then bootm ${iotgw_fit_addr_r}#${iotgw_fit_conf} - ${fdt_addr}; else bootm ${iotgw_fit_addr_r} - ${fdt_addr}; fi; echo [IOTGW] bootm returned for slot ${rauc_slot}: marking slot non-bootable; setenv BOOT_${rauc_slot}_LEFT 0; saveenv; reset
++iotgw_exec_fit=run iotgw_wdt_start; if test -n "${iotgw_fit_conf}"; then bootm ${iotgw_fit_addr_r}#${iotgw_fit_conf} - ${fdt_addr}; else bootm ${iotgw_fit_addr_r} - ${fdt_addr}; fi; echo [IOTGW] bootm returned for slot ${rauc_slot}: marking slot non-bootable; setenv BOOT_${rauc_slot}_LEFT 0; saveenv; reset
 +iotgw_halt=run iotgw_wdt_stop; echo [IOTGW][HALT] All RAUC slots exhausted (A_LEFT=${BOOT_A_LEFT} B_LEFT=${BOOT_B_LEFT}); echo [IOTGW][HALT] No bootable FIT image. Out-of-band recovery required (serial console or SD reflash); while itest 1 -eq 1; do sleep 60; echo [IOTGW][HALT] halted; done
 +bootcmd=run iotgw_wdt_start; run iotgw_rauc_select; if test -z "${rauc_slot}"; then run iotgw_halt; fi; run iotgw_set_bootargs; run iotgw_load_boot; saveenv; run iotgw_exec_fit
  boot_targets=mmc
