@@ -647,6 +647,9 @@ optional_policy(`
 		attribute container_user_domain;
 	')
 	allow podman_user_conmon_t podman_user_t:process noatsecure;
+	# The user manager sets the I/O priority of systemd-tmpfiles-clean.service
+	# in the forked child; without it the unit fails on every run.
+	allow user_systemd_t self:process setsched;
 	# pasta runs in the engine domain and proxies the TCP connections of the
 	# container, which holds every port itself. Reaching the gateway through
 	# it is stopped by the firewall (output chain, the principal on lo).

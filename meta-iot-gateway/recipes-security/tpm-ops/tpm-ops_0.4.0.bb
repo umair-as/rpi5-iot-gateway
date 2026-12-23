@@ -1,4 +1,4 @@
 require tpm-ops.inc
 
 # Pin upstream source for reproducible non-externalsrc builds.
-SRCREV = "6ec22b470c2df68b1a4dadeb3bf92431919a8b12"
+SRCREV = "095b843b504029d565c47755a19d98bb096077d5"
