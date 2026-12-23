@@ -4,6 +4,7 @@ The shipped script runs under the POSIX shells available on the host
 (busybox ash, dash) with its /run and /data paths rebased onto a temporary
 directory, `mountpoint` mocked, and the real ssh-keygen.
 """
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,9 +14,27 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "meta-iot-gateway/recipes-connectivity/openssh/files/iotgw-sshd-keys.sh"
 SHELLS = [s for s in (["busybox", "ash"], ["dash"]) if shutil.which(s[0])]
-TYPES = ("rsa", "ecdsa", "ed25519")
+TYPES = ("rsa", "ecdsa", "ed25519", "mldsa44_ed25519")
+PQ = "mldsa44-ed25519"
 
 pytestmark = pytest.mark.skipif(not shutil.which("ssh-keygen"), reason="needs ssh-keygen")
+
+
+@pytest.fixture(autouse=True)
+def pq_keygen(tmp_path_factory, monkeypatch):
+    """The image has OpenSSH 10.6; an older host ssh-keygen gets a stand-in key."""
+    real = shutil.which("ssh-keygen")
+    usage = subprocess.run([real, "-?"], capture_output=True, text=True).stderr
+    if PQ in usage:
+        return
+    d = tmp_path_factory.mktemp("bin")
+    shim = d / "ssh-keygen"
+    shim.write_text(
+        "#!/bin/bash\n"
+        f'exec {real} "${{@/#{PQ}/ed25519}}"\n'
+    )
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{d}:{os.environ['PATH']}")
 
 
 def run(tmp_path: Path, shell, mounted=True):
@@ -41,7 +60,7 @@ def fp(key: Path):
 
 def keygen(path: Path, t: str, bits=None):
     path.parent.mkdir(parents=True, exist_ok=True)
-    cmd = ["ssh-keygen", "-q", "-t", t, "-N", "", "-C", "", "-f", str(path)]
+    cmd = ["ssh-keygen", "-q", "-t", t.replace("_", "-"), "-N", "", "-C", "", "-f", str(path)]
     if bits:
         cmd[4:4] = ["-b", str(bits)]
     subprocess.run(cmd, check=True)

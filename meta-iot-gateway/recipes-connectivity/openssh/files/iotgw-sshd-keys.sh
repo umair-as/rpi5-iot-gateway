@@ -18,7 +18,7 @@ set -u
 
 RUN_DIR=/run/sshd-keys
 PERSIST_DIR=/data/ssh
-TYPES="rsa ecdsa ed25519"
+TYPES="rsa ecdsa ed25519 mldsa44-ed25519"
 RSA_BITS=4096
 
 log() { echo "iotgw-sshd-keys: $*"; }
@@ -64,7 +64,7 @@ fi
 
 rc=0
 for t in $TYPES; do
-    name=ssh_host_${t}_key
+    name=ssh_host_$(echo "$t" | tr - _)_key
     if [ "$persist" = 1 ]; then
         if ! usable "$PERSIST_DIR/$name"; then
             log "generating $t host key in $PERSIST_DIR"
