@@ -304,8 +304,8 @@ local_conf_header:
     # IOTGW_RAUC_ENCRYPTION_CERT = "/etc/ota/device.crt"
 
   btf_core_dev_toggle: |
-    # Optional kernel BTF/CO-RE lab metadata gate.
-    # Keep disabled by default; enable for eBPF/libbpf CO-RE workflows.
+    # eBPF lab gate: kernel BTF, lab tools in the dev image, SELinux rules for
+    # sysadm_t (docs/KERNEL.md, igw_btf_core_dev). Off by default.
     # IOTGW_ENABLE_BTF_CORE_DEV = "1"
 
   # --- Feature switches (each is a layer on/off; off unless noted) ---

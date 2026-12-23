@@ -36,6 +36,14 @@ SRC_URI += " \
     file://0001-container-no-unconfined-domain-for-rootless-engines.patch \
 "
 
+# eBPF lab rules for sysadm_t: a second module, present only in lab builds, so
+# every other policy is unchanged.
+IOTGW_BPF_DEV_POLICY = "${@bb.utils.contains('IOTGW_ENABLE_BTF_CORE_DEV', '1', '1', '0', d)}"
+SRC_URI += "${@' \
+    file://policy/iotgw_bpf_dev.te \
+    file://policy/iotgw_bpf_dev.if \
+    file://policy/iotgw_bpf_dev.fc' if d.getVar('IOTGW_BPF_DEV_POLICY') == '1' else ''}"
+
 # Three explicit installs: BitBake's shell parser rejects `for ext in te if fc`
 # (`if` is a reserved word to it even as a loop item).
 do_compile:prepend() {
@@ -43,6 +51,11 @@ do_compile:prepend() {
     install -m 0644 ${UNPACKDIR}/policy/iotgw.te ${S}/policy/modules/services/iotgw.te
     install -m 0644 ${UNPACKDIR}/policy/iotgw.if ${S}/policy/modules/services/iotgw.if
     install -m 0644 ${UNPACKDIR}/policy/iotgw.fc ${S}/policy/modules/services/iotgw.fc
+    if [ "${IOTGW_BPF_DEV_POLICY}" = "1" ]; then
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.te ${S}/policy/modules/services/iotgw_bpf_dev.te
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.if ${S}/policy/modules/services/iotgw_bpf_dev.if
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.fc ${S}/policy/modules/services/iotgw_bpf_dev.fc
+    fi
 }
 
 # Belt and braces for the auto-listing: if an earlier modules.conf in the work
@@ -54,6 +67,9 @@ do_compile:append() {
     fi
     if ! grep -q '^iotgw = module' ${S}/policy/modules.conf; then
         bbfatal "iotgw policy module is not enabled as a loadable module: $(grep '^iotgw = ' ${S}/policy/modules.conf)"
+    fi
+    if [ "${IOTGW_BPF_DEV_POLICY}" = "1" ] && ! grep -q '^iotgw_bpf_dev = module' ${S}/policy/modules.conf; then
+        bbfatal "iotgw_bpf_dev policy module is not enabled in ${S}/policy/modules.conf"
     fi
 }
 

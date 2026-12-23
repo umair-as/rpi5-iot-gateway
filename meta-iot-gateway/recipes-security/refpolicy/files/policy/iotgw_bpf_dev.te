@@ -1,0 +1,28 @@
+policy_module(iotgw_bpf_dev)
+
+########################################
+#
+# eBPF lab policy. Built only with IOTGW_ENABLE_BTF_CORE_DEV = "1", which a
+# prod image refuses (iotgw_rootfs_prod_hygiene).
+#
+# refpolicy lets an administrator inspect the BPF programs of init_t, but not
+# load any. These rules let sysadm_t (the serial console, or sudo from an admin
+# account) load, attach and read its own. staff_t and user_t stay without.
+#
+
+gen_require(`
+	type sysadm_t;
+	class bpf { map_create map_read map_write prog_load prog_run };
+	class perf_event { open cpu kernel tracepoint read write };
+')
+
+allow sysadm_t self:bpf { map_create map_read map_write prog_load prog_run };
+
+# CAP_PERFMON and perf events: tracing programs, and tracepoint, kprobe and
+# uprobe attachment.
+allow sysadm_t self:capability2 perfmon;
+allow sysadm_t self:perf_event { open cpu kernel tracepoint read write };
+
+# Tracepoint ids and formats, kprobe_events.
+fs_getattr_tracefs(sysadm_t)
+fs_rw_tracefs_files(sysadm_t)
