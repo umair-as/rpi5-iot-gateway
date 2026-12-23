@@ -15,13 +15,13 @@ header:
 repos:
   meta-deepx-m1:
     url: https://github.com/DEEPX-AI/meta-deepx-m1.git
-    # walnascar (Yocto 5.2) branch tip, pinned. Deliberately NOT scarthgap:
-    # both branches need a port, but walnascar is one release from wrynose
-    # instead of four, ships a single dx-driver version (2.6.0) rather than
-    # four, and carries a newer driver SRCREV. Neither branch is
-    # wrynose-compatible on its own — see the patches: block below.
-    branch: walnascar
-    commit: 189b59246151669c81c21ea75501bd129fe1db9e
+    # scarthgap branch, pinned: the vendor updates its recipes there (dx-driver
+    # 2.7.1, dx-rt 3.5.1, dx-stream 3.2.1, dx-yolo26 0.2.1), while walnascar
+    # still has 2.6.0 / 3.4.1 / 3.1.1. No branch is wrynose-compatible on its
+    # own: see the patches: block below. dx-rt 3.5.1 needs card firmware
+    # v2.7.6 or newer and dx-driver 2.7.0 or newer (docs/DEEPX_DXM1.md).
+    branch: scarthgap
+    commit: c06e5dea19ccf62f0e13c806e6360abf709c7a57
     layers:
       # Layer sits at the repo root (no sub-layer directory).
       .:
@@ -34,6 +34,12 @@ repos:
       0001-wrynose-compat:
         repo: rpi5-iot-gw
         path: patches/meta-deepx-m1/0001-layer.conf-declare-wrynose-compatibility.patch
+      # Local files and archives come from UNPACKDIR, not WORKDIR. The fixes
+      # sit inside the vendor's own task functions, which a bbappend cannot
+      # edit.
+      0002-unpackdir:
+        repo: rpi5-iot-gw
+        path: patches/meta-deepx-m1/0002-recipes-use-UNPACKDIR.patch
       # dx-rt's do_install fetches build dependencies from PyPI. BitBake gives
       # do_install no network, so it fails on any isolated builder. Patched
       # rather than worked around from a bbappend because the fix belongs
@@ -44,9 +50,14 @@ repos:
       #
       # This patch is also exactly what we are proposing upstream, so carrying
       # it here keeps our fix and our report identical.
-      0002-dx-rt-no-build-isolation:
+      0003-dx-rt-no-build-isolation:
         repo: rpi5-iot-gw
-        path: patches/meta-deepx-m1/0002-dx-rt-no-build-isolation.patch
+        path: patches/meta-deepx-m1/0003-dx-rt-no-build-isolation.patch
+      # The vendor's Python build patch carries no Upstream-Status, which oe-core
+      # refuses at do_patch.
+      0004-dx-rt-upstream-status:
+        repo: rpi5-iot-gw
+        path: patches/meta-deepx-m1/0004-dx-rt-add-Upstream-Status-to-the-Python-build-patch.patch
 
 local_conf_header:
   deepx_porting_note: |

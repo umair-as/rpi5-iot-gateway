@@ -19,6 +19,10 @@ WorkingDirectory=/var/cache/dxdemo
 Environment=ORC_CODE=backup
 ExecStart=/usr/libexec/iotgw-dx-demo probe 10
 TimeoutStartSec=240
+# The driver pins a client's tensor buffers against this limit. The 8 MiB
+# default is below one YOLOv5s client (15 MiB); the driver itself caps the
+# system total at 1 GiB.
+LimitMEMLOCK=256M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

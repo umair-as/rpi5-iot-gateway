@@ -1,0 +1,29 @@
+From 78ab5157edd9870c5eaf09910d267d37528dad2f Mon Sep 17 00:00:00 2001
+From: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 22:09:53 +0100
+Subject: [PATCH] dx-rt: add Upstream-Status to the Python build patch
+
+oe-core refuses a patch without the tag, so do_patch fails.
+
+Upstream-Status: Inappropriate [oe specific]
+---
+ recipes-runtime/dx-rt/files/0401-python-build.patch | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/recipes-runtime/dx-rt/files/0401-python-build.patch b/recipes-runtime/dx-rt/files/0401-python-build.patch
+index 812b97a..a5fc621 100644
+--- a/recipes-runtime/dx-rt/files/0401-python-build.patch
++++ b/recipes-runtime/dx-rt/files/0401-python-build.patch
+@@ -1,3 +1,9 @@
++Subject: build the Python module when cross-compiling
++
++Taken from the vendor layer unchanged; only this header is added.
++
++Upstream-Status: Inappropriate [oe specific]
++---
+ --- a/CMakeLists.txt
+ +++ b/CMakeLists.txt
+ @@ -43,8 +43,8 @@
+-- 
+2.43.0
+

@@ -9,16 +9,13 @@
 Description=DEEPX DXRT daemon (DX-M1 accelerator)
 Documentation=https://github.com/DEEPX-AI/dx_rt
 
-# The daemon talks to /dev/dxrt*, which only exists once dxrt_driver is loaded.
-# dx_dma is what we autoload; its softdep ("softdep dx_dma pre: dxrt_driver")
-# pulls dxrt_driver in first. Ordering after systemd-modules-load covers the
-# autoload path, and the device unit covers the case where the module arrives
-# later or the card is absent.
-After=systemd-modules-load.service
-Requires=systemd-modules-load.service
-
-# Do not crash-loop on a board with no accelerator fitted: without the device
-# node the daemon has nothing to serve, so the unit simply does not start.
+# /dev/dxrt0 exists once dxrt_driver is loaded: udev autoloads dx_dma from its
+# PCI alias when the endpoint enumerates, and its softdep pulls dxrt_driver in
+# behind it. The device unit (99-dx-dma.rules tags the node for systemd) starts
+# this one whenever the node appears, so a late probe cannot lose a race
+# against boot. Nothing waits for the node: a board with no card fitted boots
+# without a timeout.
+After=dev-dxrt0.device
 ConditionPathExistsGlob=/dev/dxrt*
 
 [Service]
@@ -32,6 +29,10 @@ RestartSec=2s
 User=dxrt
 Group=dxrt
 StateDirectory=dxrt
+# The driver pins a client's tensor buffers against this limit. The 8 MiB
+# default is below one YOLOv5s client (15 MiB); the driver itself caps the
+# system total at 1 GiB.
+LimitMEMLOCK=256M
 
 # Confinement. The daemon is vendor code driving a DMA-capable PCIe device;
 # it gets the filesystem and namespace restrictions this distro applies
@@ -55,4 +56,4 @@ SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=dev-dxrt0.device
