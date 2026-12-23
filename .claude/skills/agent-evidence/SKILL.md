@@ -9,7 +9,8 @@ Read `docs/AGENT_WORKFLOW.md` for the shared format and helper commands.
 This skill works for Codex and Claude Code; it grants no build or board access.
 
 For multi-phase work, keep an `agent-workflow/<task>` directory beneath the
-repository's ignored scratch directory.
+repository's ignored scratch directory. Create it before the first build or
+board step, not afterwards.
 Record consequential decisions and evidence as they happen. Reuse an existing
 task's trail on pickup, with a new actor/session identifier; do not duplicate it
 in a platform-specific ledger. Supersede mistaken rows with new rows.

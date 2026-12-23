@@ -56,13 +56,17 @@ that compose it.
 
 ## 2. Validated configuration
 
+Tested on the dev image, in both slots. DX-Stream `v3.2.1` and the demo
+applications ship only in the desktop image and have not been tested in these
+versions.
+
 Every fix comes from repository metadata and the matching full-FIT bundle:
 
 | Component | Validated state |
 |---|---|
-| Accelerator firmware | DX-M1 firmware `v2.7.4`, stored on the card |
-| Driver source/package | DX driver `v2.6.0`; PCIe component reports `v2.5.0` |
-| Runtime | DX-RT `v3.4.1` in the Yocto image |
+| Accelerator firmware | DX-M1 firmware `v2.8.1`, stored on the card |
+| Driver source/package | DX driver `v2.7.1`; PCIe component reports `v2.7.1` |
+| Runtime | DX-RT `v3.5.1` in the Yocto image |
 | PCIe | Gen2 x1, `Mem+ BusMaster+`, ASPM disabled, AER status clear |
 | Runtime result | `/dev/dxrt0` present; `dxrtd` active as user `dxrt` |
 | Inference | `YoloV5S_PPU.dxnn`; non-zero utilization on all three NPU cores |
@@ -97,12 +101,13 @@ internally consistent SD card.
 ## 3. Firmware is separate from the SD image
 
 DX-M1 firmware lives on the accelerator, not on the Raspberry Pi SD card.
-Firmware `v2.7.4` therefore survives power cycles and SD-card/image swaps. A
+The firmware therefore survives power cycles and SD-card/image swaps. A
 fresh Yocto image uses the firmware already stored on the card.
 
-Vendor DX-RT `v3.4.2` refused inference with the original firmware `v2.1.5`
-and explicitly required `v2.7.0` or newer. This image's DX-RT `v3.4.1` is
-validated with `v2.7.4`; its exact lower bound was not independently measured.
+DX-RT refuses inference on firmware older than it requires. The image's DX-RT
+`v3.5.1` requires firmware `v2.7.6` or newer and driver `v2.7.0` or newer
+(`FW_VERSION_CHECK` in the DX-RT source), so a card with older firmware must be
+updated before it can be used with this image.
 This layer currently ships neither the firmware payload nor an updater.
 Firmware was upgraded using DEEPX's supported tooling on a known-good Debian
 installation, followed by a full power cycle. Do not treat reflashing the
@@ -166,14 +171,13 @@ quirk exists.
 
 **Device ownership.** `/dev/dxrt*` is `root:dxrt 0660`, replacing upstream's
 world-writable `0666` rule. `dxrtd.service` runs as the dedicated `dxrt` user
-and starts only when a device node exists. `PrivateDevices` is deliberately
-not enabled because it would hide the accelerator from the service.
+and is started by the `/dev/dxrt0` device unit, whenever the node appears.
+`PrivateDevices` is deliberately not enabled because it would hide the
+accelerator from the service.
 
 ## 6. Kernel symbols and module signing
 
-The real driver `v2.6.0` source is pinned explicitly. The upstream recipe named
-`2.6.0` pointed at an older commit whose module reported `2.2.0`; the project
-bbappend corrects that source/version mismatch.
+The driver version comes from the vendor layer pinned in `kas/deepx.yml`.
 
 `CONFIG_TRIM_UNUSED_KSYMS=y` (from `security-prod.cfg`) strips exports unused
 by in-tree modules, and the out-of-tree `dx_dma.ko` is invisible to it. Images
@@ -220,7 +224,7 @@ before calling it production-complete:
   build host with no hardware protection — appropriate for development and lab
   images, not for production. It belongs in the same HSM/YubiKey handling as
   the FIT signing key (`docs/FIT_BOOT_SIGNING.md`).
-- **Firmware delivery and recovery.** Firmware `v2.7.4` is on the tested card,
+- **Firmware delivery and recovery.** Firmware `v2.8.1` is on the tested card,
   but the distro has no firmware payload, updater, rollback, or fleet policy.
 - **Signed model delivery/model OTA.** The demo model is a build-time vendor
   asset, not a production model lifecycle.
@@ -238,11 +242,11 @@ the workstation will usually be **newer**, and the two are not interchangeable:
 
 | Component  | This image | Suite checkout |
 |------------|------------|----------------|
-| dx-driver  | 2.6.0      | 2.6.0          |
-| Firmware   | 2.7.4      | 2.7.4          |
-| DX-RT      | 3.4.1      | 3.4.2          |
-| DX-Stream  | 3.1.1      | 3.1.2          |
-| DX-App     | not packaged | 3.2.2        |
+| dx-driver  | 2.7.1      | check          |
+| Firmware   | on the card, 2.7.6 or newer | check |
+| DX-RT      | 3.5.1      | check          |
+| DX-Stream  | 3.2.1      | check          |
+| DX-App     | not packaged | check        |
 
 What can be taken from a suite checkout as **copyable candidate assets** —
 copying is the easy part, and compatibility must be validated on the target in
@@ -258,15 +262,14 @@ every case below:
   video/data assets beside them. `/usr/local/share/gstdxstream` is symlinked to
   `${datadir}/gstdxstream` so the vendor's hardcoded Debian prefix resolves —
   which makes them path-compatible, not verified.
-- **DX-Stream 3.1.1-era demonstrations**, where the element set matches. Newer
+- **DX-Stream 3.2.1-era demonstrations**, where the element set matches. Newer
   ones need checking against the list below.
 
 What does **not** work by copying:
 
 - **Pipelines needing a postprocess library the image does not ship.** The
-  3.1.2 depth-estimation pipeline needs `yolo26_depth`, which is not among the
-  15 libraries in `${datadir}/gstdxstream/lib` on a 3.1.1 image. Check for the
-  library before assuming a newer pipeline runs.
+  libraries are in `${datadir}/gstdxstream/lib`; check for the one a newer
+  pipeline names before assuming it runs.
 - **DX-App C++ programs.** They need a recipe or an SDK cross-build; see
   `.claude/rules/cross-compilation.md`.
 - **Python showcase apps, PaddleOCR, RapidDoc, the mini-games, AI Studio.**

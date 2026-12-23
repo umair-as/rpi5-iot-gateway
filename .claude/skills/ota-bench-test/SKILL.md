@@ -60,6 +60,20 @@ For a multi-phase task, link this run from the agent-evidence checkpoint rather
 than copying logs. Keep observations and proof artifacts after cleanup; target
 actions are still operator-invoked under the gates above.
 
+## Counts and soaks
+
+- Review earlier bench runs for this image before planning a check or soak.
+  State what the new run would add and skip checks already covered.
+- A count of zero is a result only when the same command also shows that it
+  read its input: print the number of records or lines read beside it.
+- Run the whole pipeline inside one `sudo bash -s`. In a `devel` shell,
+  `x=$(sudo cmd)` and `sudo cmd | grep -c` are empty under enforcing, which
+  looks like zero. Root over SSH cannot read the audit log at all.
+- Before a soak, run its sampler once. Every field must have a value, and each
+  failure pattern must match a log of a real failure, if one was kept.
+- Run the target checks in one call. `run-target-checks.sh` refuses a second
+  run on the same board.
+
 ## Step 0: baseline (current slot)
 
 ```bash
@@ -89,9 +103,22 @@ then reboot. Then:
 - Host keys: a key below the minimum size is regenerated **once** (its
   fingerprint changes once). The other fingerprints do not change. **Ask**,
   reboot again, and confirm all fingerprints are now stable.
-- AVC denials since boot: `ssh $TARGET 'ausearch -m AVC -ts boot'`. They are
-  in the audit log, not in `journalctl -k`. List the new ones, deduplicated
-  by scontext/tcontext/class/perm.
+- AVC denials since boot, from the audit log (not `journalctl -k`):
+
+  ```bash
+  ssh devel@$TARGET 'sudo bash -s' <<'EOF'
+  if out=$(ausearch --input-logs -ts boot </dev/null 2>/dev/null); then
+      echo "records=$(printf '%s\n' "$out" | grep -c '^type=')"
+      printf '%s\n' "$out" | grep -E '^type=(AVC|USER_AVC) .*avc:.*denied'
+  else
+      echo "READ FAILED"
+  fi
+  EOF
+  ```
+
+  `READ FAILED` or `records=0` is no result; it does not mean zero denials.
+  Take both numbers from the same read, as here.
+  List the new ones, deduplicated by scontext/tcontext/class/perm.
 - Delete the copied bundle from `/data/ota-tmp/` afterwards.
 
 ## Step 2: recovery mode (operator-approved, optional)

@@ -21,11 +21,15 @@ Scanning runs `sbom-cve-check` (bootlin) over the image's SPDX 3.0 graph:
   database has a deliberate age; refresh it on a policy cadence — procedure and
   traps in §"Refreshing the pin" below.
 - The custom kernel recipe normalises `CVE_PRODUCT = "linux_kernel"` /
-  `CVE_VERSION = "${LINUX_VERSION}"` and emits compiled-source SPDX, which keeps
-  the kernel from flooding the report with CPE mismatches.
+  `CVE_VERSION = "${LINUX_VERSION}"`, which keeps the kernel from flooding the
+  report with CPE mismatches.
+- The overlay sets `SPDX_INCLUDE_COMPILED_SOURCES` for the kernel. A kernel row
+  closed as `Source code not compiled by config` is only as good as the module
+  source lists: run the blind-spot check in `docs/KERNEL_CVE_APPLICABILITY.md` on
+  the same build first. If any module has an empty list, treat those rows as wrong.
 
-> **The compiled-source SPDX is vmlinux-only. Treat this as a hard property of
-> the input, not a caveat.** When kernel modules are signed, debug-source
+> **Without the YOCTO #12927 backport, a compiled-source SPDX of this kernel is
+> vmlinux-only.** When kernel modules are signed, debug-source
 > capture is skipped for them during packaging: the packaging step returns
 > early for a signed module so it is not stripped, and that same early return
 > also skips source extraction — which is read-only and would have been safe.
@@ -48,10 +52,9 @@ Scanning runs `sbom-cve-check` (bootlin) over the image's SPDX 3.0 graph:
 > print(len(ko), "modules,", sum(1 for k in ko if not d[k]), "with zero sources")'
 > ```
 >
-> On this tree every module reports zero sources. Until the packaging
-> behaviour is fixed **and that fix reaches the pinned layers**, this input
-> cannot answer "was this module compiled". Fixed upstream is not the same
-> event as fixed here.
+> With the backport in `rpi5.yml`, no module reports zero sources (632 modules
+> on 6.18.70). Repeat the check after a pin move: a dropped or changed backport
+> brings the gap back without an error.
 
 Provenance is Yocto's and is trusted: `testdata.IMAGE_NAME`,
 `SpdxDocument.name`, and the deploy filename stem are one identity; buildhistory
@@ -271,11 +274,12 @@ Three things to know before reading a kernel row here:
   adopted**, and its output must not be used for any triage decision. They are
   two separable jobs of one tool. Procedure and rationale:
   [Kernel CVE Applicability](KERNEL_CVE_APPLICABILITY.md).
-- The compiled-source SPDX this build produces is **vmlinux-only**, so it cannot
-  answer "was this module compiled". That guide carries the local check and the
-  sanctioned evidence source in its place.
+- The scanner itself closes kernel rows as `Source code not compiled by config`.
+  An empty module source list makes that wrong, and a filled one does not prove
+  that every source is listed. Run the blind-spot check in that guide on the
+  same build, and confirm a row with the build-object oracle before relying on it.
 
-Rows that a compiled-file filter would have dropped **stay visible**, carried as
+Rows that only the re-derivation tool's filter would drop **stay visible**, carried as
 `vulnerable-investigating` — open and unproven in either direction. Do not
 invent a status value to express "probably not compiled";
 `decode_cve_status()` warns, falls back to `Unpatched`, and discards the reason

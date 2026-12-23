@@ -52,7 +52,7 @@ The container runtime is not a toggle: every image ships it (`iotgw-common.inc`)
 
 The Makefile picks `BASE = kas/local.yml` if present, else `kas/rauc.yml` (RAUC is enabled by default). Other overlays under `kas/` are composed via `:`-separated paths:
 
-- `kas/local.yml` — developer-local secrets/WiFi/RAUC keys and shared cache paths (gitignored; copy from `local.yml.example`)
+- `kas/local.yml` — developer-local secrets/WiFi/RAUC keys and shared cache paths (gitignored; copy from `local.yml.example`). Never print it or grep it for whole lines: it holds passwords. To see what it sets, list the names only: `grep -oE '^ *[A-Z][A-Z0-9_]*(:[a-z0-9-]+)* *[?:+.]*= *"' kas/local.yml`
 - `kas/rauc.yml` — RAUC OTA stack
 - `kas/tpm.yml` — the board's SLB9672 TPM (meta-secure-core layers, SPI overlay, crypto providers); composed by every image
 - `kas/otbr.yml`, `kas/cve.yml` — feature overlays
@@ -132,7 +132,10 @@ scripts/                     # host-side tooling (release, OTA bench, signing, T
 - **Commit style**: `<type>(<scope>): <subject>` — imperative, no period. Types: `feat|fix|docs|refactor|test|chore|build|ci|perf|style|revert` — the set `cliff.toml` parses; anything else lands in the changelog's "Other" bucket. Scopes may be hyphenated (`ota-certs`, `sbom-cve`) or comma-composed (`fit,uboot`). Enforced by the `commit-msg` hook. Prefer a lowercase subject, but leading initialisms (`CVE`, `FIT`, `TPM`) are fine and the hook does not block them. No AI attribution trailers — see §"AI attribution".
 - **Commit body length scales with the change**: trivial (bump, rename, typo, a few lines) — no body or 1–2 lines; normal — at most 10 lines: what and why, plus one line on what verified it; large or behaviour-changing — at most 25. Long evidence goes in `docs/` or the PR, and the body points to it. The `commit-msg` hook blocks bodies over 25 lines (trailers and blank lines not counted).
 - **Branch naming**: `<type>-<scope>-<subject>`, matching commit style (e.g. `feat-rauc-pki-yubikey-stage1`).
-- **PR scope**: bundle trivial recipe/version bumps into a related feature PR rather than landing them standalone.
+- **PR scope**: one PR per batch of work, and it may carry unrelated changes.
+  Don't split a batch into per-topic or stacked PRs; keep the commits separate
+  by topic instead. Before the PR is merged, every behaviour change in it is
+  tested on the board. The PR body names anything that was not tested.
 - **Don't write CHANGELOG entries for trivial bumps** — changelog is assembled in batches before a release.
 
 ## Git hooks
@@ -235,6 +238,20 @@ What makes it actually work:
   say so plainly. "Unverified" is a valid state; a confident
   sentence covering for one is not.
 
+## CVE assessment and maintenance
+
+A scan or triage request authorizes assessment only. Report affected images,
+exposure, evidence of exploitation, uncertainties and recommended dispositions.
+Flag serious, confirmed exposure promptly. Keep deferred findings visible.
+Get maintainer approval before changing pins, upgrading dependencies, carrying
+patches, applying mitigations or rebuilding images unless the maintainer has
+already authorized that work. An upcoming build alone grants no such approval.
+
+Batch routine kernel and layer updates at planned milestones. Coordinate shared
+pins across projects where practical. Prefer upstream fixes and justify each
+exceptional backport individually. Preserve the existing release gates.
+See [CVE maintenance policy](docs/CVE_APPLICABILITY.md#maintenance-policy).
+
 ## Working economically
 
 - **Evidence and continuity:** for multi-phase work, pickup or an explicit pause,
@@ -252,6 +269,21 @@ What makes it actually work:
 - Don't re-run an equivalent failing command hoping for a different result — change one variable per retry.
 - No speculative adjacent refactors; keep the diff scoped to the request.
 - Subagents and isolated worktrees only when parallelism or build pollution justifies the cost (Claude: `yocto-worktree` skill).
+- **Fill the build before starting it.** An image or bundle build plus its board
+  test costs hours, so one build should cover as many open items as possible.
+  Before proposing one:
+  1. Go through the open work list, if the checkout has one, and the uncommitted
+     changes.
+  2. Show the operator what can go into this build, and what stays out and why
+     (needs hardware, a decision or more investigation).
+  3. Prepare the agreed items and run the cheap checks (`make preflight`,
+     `make parse`, the single recipe). Try on the running board first what can
+     be tried there.
+  4. Start one build when the operator agrees, then do one board test for the
+     whole batch.
+
+  Exception: a rebuild to fix a failed build or board test, or one the operator
+  asks for directly.
 - **Long-running builds (>~10 min): use the shared tmux launcher, never the agent harness's background-process mechanism.** From an ordinary foreground tool call in the selected worktree:
 
   ```bash
@@ -259,7 +291,7 @@ What makes it actually work:
   python3 scripts/agent-build/agent-build.py start <topic> -- <make-target>
   ```
 
-  Immediately give the operator the printed read-only attach command, run directory and log path. Follow it with `agent-build.py status` or `agent-build.py wait --timeout N` (exit 0 ok, 1 failed, 2 interrupted/unknown, 3 still running), never with plain `tmux`; only a recorded zero exit code means success. Stop a run only with `agent-build.py stop --reason …` (one graceful Ctrl-C), and only your own or on the operator's word; `prune` closes finished sessions. Do not clean up running sessions when the agent turn ends. The helper preserves a terminal, logs before make starts, records make's status and rejects concurrent helper builds on the host. HSM signing remains operator-driven. Details, environment forwarding, cleanup and limitations: `docs/AGENT_BUILDS.md`. Keep monitoring already-running `setsid nohup` builds through their existing logs. Neither launch method guarantees survival against host shutdown or enclosing cgroup cleanup; for critical builds, the operator can launch from their own terminal.
+  Immediately give the operator the printed read-only attach command, run directory and log path. Follow it with `agent-build.py status` or `agent-build.py wait --timeout N` (exit 0 ok, 1 failed, 2 interrupted/unknown, 3 still running; with `--first-failure` also 4, a task failed while others still run), never with plain `tmux`; only a recorded zero exit code means success. Stop a run only with `agent-build.py stop --reason …` (one graceful Ctrl-C), and only your own or on the operator's word; `prune` closes finished sessions. Do not clean up running sessions when the agent turn ends. The helper preserves a terminal, logs before make starts, records make's status and rejects concurrent helper builds on the host. HSM signing remains operator-driven. Details, environment forwarding, cleanup and limitations: `docs/AGENT_BUILDS.md`. Keep monitoring already-running `setsid nohup` builds through their existing logs. Neither launch method guarantees survival against host shutdown or enclosing cgroup cleanup; for critical builds, the operator can launch from their own terminal.
 - Stop at the requested milestone; report remaining work instead of continuing unprompted.
 
 ## Where detailed guidance lives

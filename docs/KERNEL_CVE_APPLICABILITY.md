@@ -55,14 +55,26 @@ actionable set silently and in the unsafe direction, on an evidence set that
 cannot answer the question it is being asked (see below). Do not use its output
 for any triage decision.
 
-The reason is mechanistic and holds independently of any measurement: the
-evidence set is vmlinux-only, so it cannot distinguish "not compiled" from
+The reason is mechanistic: without the YOCTO #12927 backport the evidence set is
+vmlinux-only, so it cannot distinguish "not compiled" from
 "compiled into a module". That the gap bites in practice, and by how much, has
 been measured once — a run against the 2026-08-06 CVE data found that **77 of
 the 375 suppressed rows (20.5%) were in code this image compiles**, every one of
 them loadable-module code, checked against the build tree's own object files.
 Re-measure rather than reuse that figure; it describes one build and one feed
 revision.
+
+**The scanner applies the same filter by itself.** With
+`SPDX_INCLUDE_COMPILED_SOURCES` set for the kernel, `sbom-cve-check` closes a
+CVE as `Ignored` / `Source code not compiled by config` when none of its
+affected files are in the SPDX source list, and CNA re-derivation keeps that
+status. In the 2026-11-24 dev scan it closed 64 kernel CVEs this way; for at
+least 14 an affected file is in the debug information of a module the image
+ships (btrfs, nvme, mac80211, cfg80211, bridge, vc4, usb-f-fs), because signed
+modules had empty source lists. With the YOCTO #12927 backport the lists are
+filled, and `kas/cve.yml` sets it. Run the blind-spot check below on the build
+behind every scan. Filled lists do not prove that every source is listed, so
+confirm such a row with the build-object oracle before relying on it.
 
 ### Running the CNA re-derivation
 
@@ -148,7 +160,7 @@ build-integrity question was already answered on the source report.
 
 ## The compiled-source blind spot
 
-**Treat this as a hard property of the input, not a caveat.** When kernel
+**This applies to a build without the YOCTO #12927 backport.** When kernel
 modules are signed, debug-source capture is skipped for them during packaging:
 the packaging step returns early for a signed module so it is not stripped, and
 that same early return also skips source extraction. Every `.ko` therefore
@@ -175,6 +187,15 @@ our pin — not any upstream event.** A fix merging upstream is not the same eve
 as a fix reaching this build. Until the check reports zero blind modules on a
 tree we actually built, the compiled-source manifest cannot answer "was this
 module compiled" and must not be used as if it could.
+
+OE-Core master strips and re-signs signed modules instead of skipping them
+(YOCTO #12927), which fills the lists; `rpi5.yml` carries the backport. On
+6.18.70 the check reports 632 modules, none with an empty list. Two gaps remain:
+the vDSO sources `arch/arm64/kernel/vdso/{vgetrandom,vgettimeofday}.c` are not
+listed, and `onboard_usb_dev_pdevs.c` is listed under a path containing `../`.
+A CVE that touches only those files needs a check by hand. Re-check the packaged
+out-of-tree modules when the backport changes: re-signing can fail silently for
+them, and this kernel refuses to load an unsigned module.
 
 ## The build-object oracle
 

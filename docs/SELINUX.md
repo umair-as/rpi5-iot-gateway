@@ -82,10 +82,13 @@ at a time — they're "exclusive" LSMs. The non-exclusive ones
 The `CONFIG_LSM=` kernel string defines initialization ORDER, set to:
 
 ```
-CONFIG_LSM="lockdown,yama,bpf,landlock,selinux"
+CONFIG_LSM="lockdown,yama,landlock,selinux,bpf"
 ```
 
-SELinux is last so its hooks see context already resolved by the others.
+BPF has to be last. Its LSM registers every hook, and the first LSM with a hook
+answers reads and writes of `/proc/self/attr/*`. Ahead of SELinux it returns
+`EINVAL`, systemd cannot label its first mounts, and an enforcing boot stops at
+"Failed to mount API filesystems". `scripts/kernel/tests/` checks the order.
 
 ## 2. SELinux concepts
 
@@ -678,7 +681,7 @@ CONFIG_SECURITY_SELINUX_AVC_STATS=y
 CONFIG_SECURITY_SELINUX_SIDTAB_HASH_BITS=9
 CONFIG_SECURITY_LANDLOCK=y
 CONFIG_DEFAULT_SECURITY_SELINUX=y
-CONFIG_LSM="lockdown,yama,bpf,landlock,selinux"
+CONFIG_LSM="lockdown,yama,landlock,selinux,bpf"
 ```
 
 This fragment is mapped from the `igw_security_prod` kernel feature, which

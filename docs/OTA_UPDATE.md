@@ -165,8 +165,9 @@ private key. Configure `/etc/ota/updater.conf`:
 
 ```json
 {
-  "device_cert": "/etc/ota/device.crt",
-  "device_key_uri": "handle:0x81000001",
+  "device_cert": "/data/ota/certs/device-tpm.crt",
+  "device_key_uri": "handle:0x81000010",
+  "device_key_engine": "tpm2",
   "openssl_conf": "/etc/ota/openssl-tpm2.cnf",
   "ca_cert": "/etc/ota/ca.crt"
 }
@@ -176,10 +177,94 @@ Notes:
 - `device_key_uri` takes precedence over `device_key`.
 - TPM mode is build-gated by `IOTGW_ENABLE_OTA_TPM_MTLS` (default `0`, the
   file-key flow). It needs TPM-backed device keys provisioned on the target.
-- Current curl builds use OpenSSL engine mode (`tpm2tss`) for TPM handles.
-  Provider-based key support is deferred to future curl builds.
+- `tpm2` selects the OpenSSL provider. The older `tpm2tss` engine stops at a
+  password prompt and cannot be used unattended.
+- The key is ECC P-256, made on the device; RSA keys from `tpm-ops` do not work
+  for this login. `tpm-ops key create --algo ecc --persist 0x81000010`, then
+  `tpm-ops key csr 0x81000010 --cn <device-id> --out gateway.csr`. Sign the
+  request with the OTA CA and store the certificate as
+  `/data/ota/certs/device-tpm.crt`. RAUC may read that file only with the
+  SELinux type `iotgw_ota_cert_t`. `cp` as administrator sets it; after `mv`,
+  run `restorecon` on the file. `ota-certs-provision` repairs it at boot.
+- `/etc/ota/device.crt` and `device.key` stay in place as a pair: RAUC decrypts
+  bundles with them.
 - With TPM mode enabled, `ota-updater.service` gets supplementary `iotgwtpm`
   group access for `/dev/tpmrm0`.
+
+- RAUC streaming with the TPM key is slower than with the file key. curl does not
+  reuse a connection that uses an OpenSSL provider (its fix for CVE-2026-80229),
+  so every request signs a new TLS handshake in the TPM. On the bench a 576 MB
+  bundle took 6 minutes instead of 2. Give a client that waits for the install
+  enough time.
+
+### Recovery when the TPM key is lost
+
+> **Unverified.** This procedure has not been run on a board with a cleared or
+> replaced TPM. The local install in it is the ordinary one.
+
+The login key exists only inside the TPM. It is gone when the SLB9672 is
+cleared or replaced, or when the persistent handle `0x81000010` is deleted.
+`/data/ota/certs/device-tpm.crt` then has no matching key.
+
+| | After the loss |
+|---|---|
+| Streaming install, `ota-update-check` | fail; the device does **not** switch to the file key by itself |
+| Local install of a bundle | does not use the TPM |
+| Bundle decryption | does not use the TPM: `/etc/ota/device.key` and `device.crt` |
+
+The missing switch is intended: otherwise, disabling the TPM would be enough to
+force the weaker login. Going back to the file key is an operator's decision and
+arrives as a signed bundle.
+
+**Needed first**
+
+- An administrator shell on the device and a healthy `/data`.
+- `/etc/ota/device.key`, `device.crt` and `ca.crt` on the device, with their
+  copies in `/data/ota/certs`. Do not delete them when moving to TPM mode, or
+  while recovering: without the key the device cannot decrypt the recovery
+  bundle. If they are lost, provision them again first
+  (`scripts/ota/ota-certs-sync.sh`).
+- On the build host: a RAUC signing certificate this device trusts, and as
+  encryption recipient the certificate that pairs with the device's
+  `device.key`.
+- For streaming after the recovery: a server that accepts `device.crt`.
+
+**Steps**
+
+1. Set both logins back to the file key in `kas/local.yml`. They are separate
+   settings: one is RAUC's download, the other the updater's manifest request.
+   ```
+   IOTGW_RAUC_STREAMING_KEY_MODE = "file"
+   IOTGW_ENABLE_OTA_TPM_MTLS     = "0"
+   ```
+2. Build the bundle: `make bundle IMAGE=dev`.
+3. Check on the device that the decryption key and certificate are a pair:
+   ```bash
+   sudo bash -c 'cd /etc/ota && cmp <(openssl x509 -in device.crt -noout -pubkey) \
+       <(openssl pkey -in device.key -pubout) && test -s device.key && echo pair'
+   ```
+   Only the word `pair` means success. Keep it inside one `sudo`: a pipe out of
+   `sudo` is empty in an SSH shell ([Operations](OPERATIONS.md), section 10).
+4. Copy the bundle to the device:
+   ```bash
+   rsync -P --rsync-path='sudo rsync' <bundle>.raucb devel@<device>:/data/ota-tmp/
+   ```
+5. Install it from the local file and reboot into the new slot:
+   ```bash
+   sudo rauc install /data/ota-tmp/<bundle>.raucb
+   sudo reboot
+   ```
+6. Check the booted slot with `sudo rauc status`, and that `[streaming]` in
+   `/etc/rauc/system.conf` names `/etc/ota/device.key`. The other slot still
+   holds the TPM-mode image: after a fallback to it, streaming fails again.
+
+To return to TPM mode, create a new key and certificate as described above,
+then build and install an image with both settings back on.
+
+This restores OTA only. Other data tied to the same TPM is not recovered: a
+secret sealed to it, a LUKS volume it unlocks (the encrypted store) or keys in
+the TPM2 PKCS#11 store. After a clear or a replacement these need their own
+recovery key or backup, or they are lost.
 
 ---
 
@@ -274,16 +359,35 @@ recipient set. A production fleet needs per-device re-encryption performed
 it makes no claim of per-device revocation.
 
 **TPM** — every image carries the TPM hardware profile (the Makefile composes
-`kas/tpm.yml`). The default OTA flow still uses the file key: updater TPM mTLS
-and PKCS#11 RAUC streaming need TPM-backed device keys provisioned on the
-target (`scripts/ota/ota-pkcs11-provision-check.sh`) and are opt-ins, below.
+`kas/tpm.yml`). The default OTA flow still uses the file key. The opt-ins below
+need device keys in the TPM first: updater TPM mTLS and RAUC TPM streaming use
+the key from "TPM-Backed Client Key", PKCS#11 streaming its own token
+(`scripts/ota/ota-pkcs11-provision-check.sh`).
+
+**Choosing a release** — `ota-update-check` sends the device's RAUC compatible
+as `X-RAUC-Compatible`, and ignores manifest entries for another compatible. A
+manifest entry with a `version` is installed when it is newer than the booted
+slot's bundle. An entry without one is installed unless it was the last release
+this device installed (`/data/ota/last-update`).
 
 **Updater TPM only** — `ota-updater` uses a TPM key URI for manifest
-polling; RAUC streaming still uses the file key.
+polling; RAUC streaming keeps its own key mode (below).
 ```
 IOTGW_ENABLE_OTA_TPM_MTLS = "1"
-IOTGW_OTA_TPM_KEY_URI     = "handle:0x81000001"
-IOTGW_OTA_TPM_KEY_ENGINE  = "tpm2tss"
+IOTGW_OTA_TPM_KEY_URI     = "handle:0x81000010"
+IOTGW_OTA_TPM_KEY_ENGINE  = "tpm2"
+```
+
+**RAUC TPM streaming** — RAUC's bundle download logs in with the same TPM key
+and certificate as the updater. Needs the key at `IOTGW_OTA_TPM_KEY_URI` and its
+certificate at `/data/ota/certs/device-tpm.crt` (see "TPM-Backed Client Key");
+without them every streaming install fails with "server not responding". A local
+install is not affected. The build stops when the TPM options of `kas/tpm.yml`
+are off, or when the key or certificate setting cannot work; it does not fall
+back to the file key. Only this mode's SELinux policy lets RAUC use the TPM and
+read that certificate.
+```
+IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"
 ```
 
 **RAUC PKCS#11 streaming** — RAUC streaming authenticates via a PKCS#11

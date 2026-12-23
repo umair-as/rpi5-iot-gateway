@@ -419,6 +419,31 @@ distro in this family replaces it and keeps everything above verbatim.
 | Mitigation inventory | [SECURITY.md](SECURITY.md), [THREAT_MODEL.md](THREAT_MODEL.md); on-target assertions in `scripts/security/exposure-target.sh`, off-device reachability in `scripts/security/exposure-probe-host.sh` — a device cannot prove its own external reachability |
 | Ledger and register | not yet created; until they exist, reachability, mitigation and risk-acceptance findings have no durable home and must not be forced into `CVE_STATUS` |
 
+### Maintenance policy
+
+Generate and retain an SBOM for each image build. At the start of security work
+and before release, review the installed and latest validated images using
+existing SBOMs and recorded feed revisions where possible. Check feed age.
+If fresh evidence requires a build, explain why and obtain approval unless
+already authorized. The [scan guide](SBOM_CVE.md#running-a-scan) identifies
+which commands build an image.
+
+A scan or triage request ends with findings and recommendations. Prioritize
+actual exposure and evidence of exploitation. Escalate serious confirmed
+exposure promptly with options for mitigation or an urgent fix. The maintainer
+decides whether to act between milestones. Record deferrals in the assessment
+with a reason and review date. Keep the finding open and visible.
+
+Review kernel and layer pins at planned milestones, coordinating shared
+updates across projects where practical. Functional needs may also justify
+an earlier update. Prefer an upstream fix in the next planned refresh when
+exposure can wait. For each proposed downstream backport, explain the urgency,
+dependencies, rebuild and board validation cost, and when to remove it.
+Recheck carried patches on each pin move. Existing release checks still apply.
+
+Pins may be months old between milestones. If you deploy this project, run your
+own scan and update the pins yourself.
+
 ## See also
 
 - [SBOM & CVE Scanning — Field Guide](SBOM_CVE.md) — the pipeline, the readers,

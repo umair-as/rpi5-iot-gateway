@@ -94,14 +94,15 @@ BCM2712 ROM
 
 When the optional `watchdog` U-Boot feature token is enabled, the boot
 environment starts the BCM2712 watchdog (`watchdog@7d200000`, bcm2835-class
-driver) at the beginning of `bootcmd` and stops it as the first step of
-`iotgw_exec_fit`, immediately before `bootm`; it is also stopped before the
-intentional all-slots-exhausted halt loop. The armed window therefore covers
-U-Boot-side slot selection, bootargs, FIT loading (`fatload`), and env save.
-FIT signature verification and kernel handoff happen inside `bootm`, *after*
-the watchdog is stopped — so the kernel never inherits an armed timer, but the
-signature-verify step itself is not watchdog-covered. Linux PID1 watchdog
-feeding is a separate mechanism, on by default
+driver) at the beginning of `bootcmd` and starts it again as the first step of
+`iotgw_exec_fit`, immediately before `bootm`, so FIT signature verification and
+the kernel's way to its watchdog driver get the full 15 s. It is stopped only
+before the intentional all-slots-exhausted halt loop. The kernel inherits the
+running timer and feeds it until PID1 opens the device, for at most
+`CONFIG_WATCHDOG_OPEN_TIMEOUT` (300 s, `panic-recovery.cfg`). A boot that hangs
+before systemd takes over therefore resets, uses up one attempt of its slot, and
+ends in the fallback to the other slot. A kernel without that timeout feeds the
+timer forever. After the handover, PID1 feeds the watchdog, on by default
 (`IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG=1`): systemd feeds `/dev/watchdog0` at
 `RuntimeWatchdogSec=15s`, kept ≤ the ~16s BCM2712 hardware maximum.
 
