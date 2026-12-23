@@ -31,6 +31,7 @@ CORE_IMAGE_EXTRA_INSTALL += " \
     ${@bb.utils.contains('DISTRO_FEATURES', 'opengl', 'mesa kmscube', '', d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_TPM_SLB9672','1',' libtss2-tcti-device','',d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_OTBR','1',' otbr-rpi5 otbr-webui','',d)} \
+    ${@bb.utils.contains('IOTGW_ENABLE_BTF_CORE_DEV','1',' libbpf edge-bpf-tools','',d)} \
 "
 
 # Extra space for development artifacts
