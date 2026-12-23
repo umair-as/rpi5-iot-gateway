@@ -20,6 +20,8 @@ RECOVERY_KEY_FILE="${RECOVERY_KEY_FILE:-${STORE_DIR}/recovery.key}"
 TPM2_DEVICE="${TPM2_DEVICE:-auto}"
 TPM2_PCRS="${TPM2_PCRS:-7}"
 MAPPER_PATH="/dev/mapper/${MAPPER_NAME}"
+LABEL_NEW="encstore-new"
+LABEL_READY="encstore"
 
 need_cmd() {
     command -v "$1" >/dev/null 2>&1 || die "missing command: $1"
@@ -31,6 +33,10 @@ is_mapped() {
 
 is_luks() {
     cryptsetup isLuks "$IMAGE_PATH" >/dev/null 2>&1
+}
+
+is_new() {
+    cryptsetup luksDump "$IMAGE_PATH" 2>/dev/null | grep -qE "^Label:[[:space:]]+${LABEL_NEW}\$"
 }
 
 has_tpm_token() {
@@ -47,16 +53,24 @@ ensure_recovery_key() {
     log "created recovery key ${RECOVERY_KEY_FILE}"
 }
 
+# The image is formatted under a temporary name and renamed when complete, so
+# IMAGE_PATH is either absent or a finished LUKS2 container. The label marks one
+# whose filesystem was never created: the only state in which mkfs may run.
 ensure_luks_image() {
-    if [ ! -f "$IMAGE_PATH" ]; then
-        log "creating sparse image ${IMAGE_PATH} (${SIZE_MIB} MiB)"
-        truncate -s "${SIZE_MIB}M" "$IMAGE_PATH"
+    local tmp="${IMAGE_PATH}.new"
+
+    if [ -e "$IMAGE_PATH" ]; then
+        is_luks || die "${IMAGE_PATH} exists but is not a LUKS image; refusing to format it"
+        return 0
     fi
 
-    if ! is_luks; then
-        log "formatting image as LUKS2"
-        cryptsetup luksFormat --type luks2 --batch-mode --key-file "$RECOVERY_KEY_FILE" "$IMAGE_PATH"
-    fi
+    log "creating LUKS2 image ${IMAGE_PATH} (${SIZE_MIB} MiB)"
+    rm -f "$tmp"
+    truncate -s "${SIZE_MIB}M" "$tmp"
+    cryptsetup luksFormat --type luks2 --label "$LABEL_NEW" --batch-mode \
+        --key-file "$RECOVERY_KEY_FILE" "$tmp"
+    sync "$tmp"
+    mv "$tmp" "$IMAGE_PATH"
 }
 
 ensure_tpm_token() {
@@ -71,8 +85,18 @@ ensure_tpm_token() {
         --tpm2-pcrs="$TPM2_PCRS"
 }
 
+# An existing mapping is reused only when it is backed by our image.
+mapping_is_ours() {
+    local dev backing
+    dev=$(cryptsetup status "$MAPPER_NAME" 2>/dev/null | awk '$1 == "device:" { print $2; exit }') || return 1
+    [[ "$dev" =~ ^/dev/loop[0-9]+$ ]] || return 1
+    backing=$(losetup --noheadings --output BACK-FILE "$dev" 2>/dev/null | sed 's/[[:space:]]*$//') || return 1
+    [ -n "$backing" ] && [ "$backing" -ef "$IMAGE_PATH" ]
+}
+
 ensure_mapper() {
     if is_mapped; then
+        mapping_is_ours || die "${MAPPER_PATH} is not backed by ${IMAGE_PATH}; refusing to use it"
         return 0
     fi
     cryptsetup open "$IMAGE_PATH" "$MAPPER_NAME" --key-file "$RECOVERY_KEY_FILE"
@@ -80,10 +104,19 @@ ensure_mapper() {
 }
 
 ensure_ext4() {
-    if blkid "$MAPPER_PATH" | grep -q 'TYPE="ext4"'; then
+    local fstype rc=0
+    # blkid -p exits 2 when it finds nothing; anything else is a probe error.
+    fstype=$(blkid -p -o value -s TYPE "$MAPPER_PATH" 2>/dev/null) || rc=$?
+
+    if [ "$rc" -eq 0 ] && [ "$fstype" = ext4 ]; then
+        if is_new; then cryptsetup config --label "$LABEL_READY" "$IMAGE_PATH"; fi
         return 0
     fi
-    mkfs.ext4 -F -L dataenc "$MAPPER_PATH" >/dev/null
+    [ "$rc" -eq 2 ] || die "unexpected content on ${MAPPER_PATH} (type '${fstype}', blkid exit ${rc}); refusing to format it"
+    is_new || die "no filesystem found on ${MAPPER_PATH}, but the store was set up before; refusing to format it"
+
+    mkfs.ext4 -L dataenc "$MAPPER_PATH" >/dev/null
+    cryptsetup config --label "$LABEL_READY" "$IMAGE_PATH"
     log "created ext4 filesystem on ${MAPPER_PATH}"
 }
 
@@ -99,6 +132,8 @@ main() {
     need_cmd base64
     need_cmd head
     need_cmd truncate
+    need_cmd losetup
+    need_cmd awk
 
     mkdir -p "$STORE_DIR"
     chmod 0700 "$STORE_DIR" || true
