@@ -155,7 +155,14 @@ For **prod** images, see Section 5: `iotgw-dev-ssh-keys` is dev/desktop-only,
 and prod ships no authorized key and no account with a password.
 
 SSH is key-only on every tier (`sshd_config.d/99-iotgw.conf`: password and
-keyboard-interactive authentication off). The account password hashes set in
+keyboard-interactive authentication off). Key exchange is post-quantum only
+(`mlkem768x25519` or `sntrup761x25519`), so a client needs OpenSSH 8.5 or an
+equivalent; "no matching key exchange method" means the client is older. RSA
+user keys need 3072 bits; ECDSA, certificate and security-key logins are
+refused, and compression is off. Post-quantum login keys (`ssh-keygen -t
+mldsa44-ed25519`) work from an OpenSSH 10.6 client; the device also has a host
+key of that type. Keep a classic key beside it: an image with an older OpenSSH,
+such as the other slot, ignores the post-quantum one. The account password hashes set in
 `kas/local.yml` serve the serial console, `sudo` and `newrole` on dev and
 desktop; they never work over the network.
 
@@ -389,6 +396,15 @@ log, and `ausearch` there prints `<no matches>` whatever the log holds.
 id -Z                      # in the SSH shell
 newrole -r sysadm_r        # then, as sysadm_t:
 ausearch -m avc -ts recent
+```
+
+The output of `sudo` cannot be captured in an SSH shell. `x=$(sudo cmd)` is
+empty and `sudo cmd | grep -c …` prints 0, although the command ran: `sudo`
+moves to `sysadm_t`, which may not write to a pipe made by `staff_t`. A 0 from
+such a check means nothing. Create the pipe inside `sudo`:
+
+```bash
+sudo bash -c 'journalctl -b | grep -c "avc: *denied"'
 ```
 
 Containers are rootless and belong to the `iotgw-ctr` account (its user

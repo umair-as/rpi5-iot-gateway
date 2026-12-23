@@ -30,7 +30,7 @@ no non-FIT / `linux-raspberrypi` option.
   with `panic-recovery.cfg` this covers kernel-thread/driver oopses, not
   just init-killing ones.
 - `rtc-rpi.cfg` — Raspberry Pi RTC support (gated by `IOTGW_ENABLE_RPI_RTC`)
-- `thermal-rpi5.cfg`, `pcie-rpi5.cfg`, `surface-rpi5.cfg` — board fragments
+- `thermal-rpi5.cfg`, `fan-rpi5.cfg`, `pcie-rpi5.cfg`, `surface-rpi5.cfg` — board fragments
   appended by `linux-iotgw-mainline-common.inc`
 - `rootfs-verity.cfg` — runtime root dm-verity (`igw_rootfs_verity`, appended
   unconditionally by the distro)
@@ -142,9 +142,18 @@ This appends `igw_btf_core_dev` to `IOTGW_KERNEL_FEATURES` and enables:
 - `CONFIG_DEBUG_INFO_DWARF4=y`
 - `CONFIG_DEBUG_INFO_BTF=y`
 - `CONFIG_DEBUG_INFO_BTF_MODULES=y`
+- `CONFIG_FPROBE=y`, `CONFIG_FPROBE_EVENTS=y`
+- `CONFIG_BPF_LSM=y`
+
+The gate also covers what a lab needs outside the kernel:
+- the dev image installs `libbpf` and `edge-bpf-tools` (`bpftool` is always in it);
+- the SELinux policy gains the `iotgw_bpf_dev` module, which lets `sysadm_t` load
+  and attach BPF programs. Use the serial console or `sudo` from an admin
+  account; a plain SSH shell (`staff_t`) stays without.
 
 **Use for:** libbpf CO-RE workflows where `/sys/kernel/btf/vmlinux` and module
-BTF availability are required.
+BTF availability are required. Full DWARF makes the kernel build larger and
+slower. Prod images refuse the gate.
 
 **Verification:**
 

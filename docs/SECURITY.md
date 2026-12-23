@@ -453,9 +453,10 @@ Notes:
 ### Build-Time Enablement
 The Makefile composes `kas/tpm.yml` into every image: it composes the TPM
 layers and sets `IOTGW_ENABLE_TPM = "1"`, which enables the hardware profile and
-the crypto providers. OTA TPM mTLS (`IOTGW_ENABLE_OTA_TPM_MTLS`) and PKCS#11
-RAUC streaming (`IOTGW_RAUC_STREAMING_KEY_MODE = "pkcs11"`) need TPM-backed
-device keys provisioned on the target and are separate opt-ins, off by default.
+the crypto providers. OTA TPM mTLS (`IOTGW_ENABLE_OTA_TPM_MTLS`) and RAUC
+streaming with a TPM or PKCS#11 key (`IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"` or
+`"pkcs11"`) need TPM-backed device keys provisioned on the target and are
+separate opt-ins, off by default.
 
 ---
 
