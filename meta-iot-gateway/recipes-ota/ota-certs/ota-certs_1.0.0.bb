@@ -116,6 +116,7 @@ RDEPENDS:${PN} = " \
     bash \
     openssl \
     coreutils \
+    diffutils \
     iotgw-ota-user \
 "
 RDEPENDS:${PN}:append = "${@bb.utils.contains('IOTGW_RAUC_PKCS11_USES_TPM2', '1', ' opensc', '', d)}"

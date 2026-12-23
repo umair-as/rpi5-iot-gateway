@@ -15,7 +15,7 @@
 
 # Private half of the OTA identity (crypt-bundle decryption key, streaming TLS
 # key). Readers: rauc_t and the unconfined domains; see policy/iotgw.te.
-/data/ota/certs/device\.key	--	system_u:object_r:iotgw_ota_key_t:s0
+/data/ota/certs/device\.key(\.new)?	--	system_u:object_r:iotgw_ota_key_t:s0
 
 # RAUC runtime state under data-directory=/data/.
 /data/central\.raucs	--	system_u:object_r:rauc_var_lib_t:s0

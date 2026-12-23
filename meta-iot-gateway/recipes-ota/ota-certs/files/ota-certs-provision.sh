@@ -57,6 +57,26 @@ log_info()  { echo "[$(date -Iseconds)] [INFO]  $*"; }
 log_warn()  { echo "[$(date -Iseconds)] [WARN]  $*" >&2; }
 log_error() { echo "[$(date -Iseconds)] [ERROR] $*" >&2; }
 
+# Put $2 in place as $3 with mode $1 so that a crash leaves the old or the new
+# file, never an empty one: an unflushed rewrite is lost with the page cache.
+# An identical file is left alone, so an ordinary boot writes nothing. The
+# file contexts label device.key.new like device.key; the rename keeps it.
+install_file() {
+    local mode="$1" src="$2" dst="$3"
+    local tmp="${dst}.new"
+
+    if [[ -s "$dst" ]] && cmp -s "$src" "$dst"; then
+        chmod "$mode" "$dst"
+        return 0
+    fi
+    if ! install -m "$mode" "$src" "$tmp" || ! sync "$tmp" || ! mv -f "$tmp" "$dst"; then
+        rm -f "$tmp"
+        log_error "Could not write $dst"
+        return 1
+    fi
+    sync "$(dirname "$dst")"
+}
+
 cert_chain_valid() {
     openssl verify -CAfile "$CERT_DIR/ca.crt" "$CERT_DIR/device.crt" >/dev/null 2>&1
 }
@@ -69,8 +89,11 @@ normalize_pkcs11_pin_file() {
     if [[ -z "$pin" ]]; then
         return 1
     fi
-    printf '%s' "$pin" > "$path"
-    return 0
+    # Already a bare PIN: nothing to rewrite.
+    [[ "$(wc -c < "$path")" -eq "${#pin}" ]] && return 0
+    printf '%s' "$pin" > "${path}.new" || return 1
+    chmod 0640 "${path}.new"
+    sync "${path}.new" && mv -f "${path}.new" "$path"
 }
 
 pkcs11_pin_read() {
@@ -203,13 +226,13 @@ same_cert_material() {
 
 backup_certs_to_data() {
     mkdir -p "$DATA_SRC"
-    install -m 0644 "$CERT_DIR/ca.crt" "$DATA_SRC/ca.crt"
-    install -m 0644 "$CERT_DIR/device.crt" "$DATA_SRC/device.crt"
+    install_file 0644 "$CERT_DIR/ca.crt" "$DATA_SRC/ca.crt" || return 1
+    install_file 0644 "$CERT_DIR/device.crt" "$DATA_SRC/device.crt" || return 1
     if [[ -f "$CERT_DIR/device.key" ]]; then
-        install -m 0640 "$CERT_DIR/device.key" "$DATA_SRC/device.key"
+        install_file 0640 "$CERT_DIR/device.key" "$DATA_SRC/device.key" || return 1
     fi
     if [[ -f "$PKCS11_PIN_FILE" ]]; then
-        install -m 0640 "$PKCS11_PIN_FILE" "$DATA_SRC/pkcs11-pin"
+        install_file 0640 "$PKCS11_PIN_FILE" "$DATA_SRC/pkcs11-pin" || return 1
         normalize_pkcs11_pin_file "$DATA_SRC/pkcs11-pin" || {
             log_error "Invalid PKCS#11 PIN content in ${PKCS11_PIN_FILE}"
             return 1
@@ -226,7 +249,7 @@ write_state() {
     ca_fp=$(cert_fingerprint "$CERT_DIR/ca.crt" || true)
     dev_fp=$(cert_fingerprint "$CERT_DIR/device.crt" || true)
     expiry=$(openssl x509 -in "$CERT_DIR/device.crt" -noout -enddate 2>/dev/null | sed 's/.*=//' || true)
-    cat > "$STATE_FILE" <<EOF
+    cat > "${STATE_FILE}.new" <<EOF
 updated_at=$(date -Iseconds)
 status=applied
 source=${source}
@@ -235,6 +258,7 @@ ca_sha256=${ca_fp}
 device_sha256=${dev_fp}
 device_expiry=${expiry}
 EOF
+    sync "${STATE_FILE}.new" && mv -f "${STATE_FILE}.new" "$STATE_FILE"
 }
 
 # Copy certs from source directory
@@ -388,7 +412,8 @@ main() {
     # Verify certificates
     if certs_valid; then
         log_info "Certificate verification passed"
-        backup_certs_to_data
+        # /etc/ota already holds valid certificates: a failed copy must not stop OTA.
+        backup_certs_to_data || log_warn "Certificate copy on /data not updated"
         if ! pkcs11_preflight_check; then
             log_warn "──────────────────────────────────────────────────────"
             log_warn "TPM PKCS#11 preflight failed — running in degraded mode."

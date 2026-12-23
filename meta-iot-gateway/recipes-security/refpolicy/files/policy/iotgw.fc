@@ -4,7 +4,7 @@
 # Private half of the OTA identity, /etc copy. The /data copy and the RAUC
 # state under /data are typed in file_contexts.local (one precedence domain
 # for every typed /data path; a .local entry beats any module .fc entry).
-/etc/ota/device\.key			--	gen_context(system_u:object_r:iotgw_ota_key_t,s0)
+/etc/ota/device\.key(\.new)?			--	gen_context(system_u:object_r:iotgw_ota_key_t,s0)
 
 # volatile-binds overlay mounter. The file lives at /usr/sbin/mount-copybind,
 # but refpolicy's file_contexts.subs_dist aliases /sbin AND /usr/sbin onto

@@ -13,7 +13,7 @@
 set -euo pipefail
 
 readonly CONFIG_FILE="${OTA_CONFIG:-/etc/ota/updater.conf}"
-readonly STATE_DIR="/data/ota"
+readonly STATE_DIR="${OTA_STATE_DIR:-/data/ota}"
 readonly STATE_FILE="${STATE_DIR}/last-check"
 readonly LOCK_FILE="${STATE_DIR}/updater.lock"
 readonly RAUC_DBUS_SERVICE="de.pengutronix.rauc"
@@ -147,7 +147,7 @@ get_system_compatible() {
         compat="$(rauc_dbus_get_string_property Compatible || true)"
     fi
     if [[ -z "$compat" ]]; then
-        compat=$(rauc status --output-format=json | jq -r '.compatible // empty')
+        compat=$(run_rauc status --output-format=json | jq -r '.compatible // empty')
     fi
     echo "$compat"
 }
@@ -205,6 +205,12 @@ load_config() {
     fi
 }
 
+# rauc runs in its own SELinux domain and has no use for the lock descriptor;
+# inheriting it only logs a denial.
+run_rauc() {
+    rauc "$@" 200>&-
+}
+
 # Acquire exclusive lock to prevent concurrent runs
 acquire_lock() {
     exec 200>"$LOCK_FILE"
@@ -217,7 +223,8 @@ acquire_lock() {
 # Get currently installed bundle version from RAUC
 get_installed_version() {
     local slot_status
-    slot_status=$(rauc status --output-format=json 2>/dev/null) || {
+    # Only the detailed status carries the bundle version.
+    slot_status=$(run_rauc status --detailed --output-format=json 2>/dev/null) || {
         log_error "Failed to get RAUC status"
         return 1
     }
@@ -235,7 +242,7 @@ get_installed_version() {
     # Extract version from the booted slot
     local version
     version=$(echo "$slot_status" | jq -r --arg slot "$booted_slot" \
-        '.slots[][] | select(.bootname == $slot) | .bundle.version // "unknown"')
+        '.slots[][] | select(.bootname == $slot) | .slot_status.bundle.version // "unknown"')
 
     echo "${version:-unknown}"
 }
@@ -243,6 +250,7 @@ get_installed_version() {
 # Fetch manifest from update server using mTLS
 fetch_manifest_once() {
     local manifest_url="${SERVER_URL}${MANIFEST_PATH}"
+    local system_compatible="${1:-}"
     local key_for_curl=""
     local key_mode="none"
     local key_arg=""
@@ -313,6 +321,11 @@ fetch_manifest_once() {
         log_warn "ca_cert is empty: authenticating the update server against the system trust store"
     fi
 
+    # A server for several products picks the manifest by this header.
+    if [[ -n "$system_compatible" ]]; then
+        curl_opts+=(--header "X-RAUC-Compatible: ${system_compatible}")
+    fi
+
     log_info "Fetching manifest from: $manifest_url"
     if [[ ${#curl_env[@]} -gt 0 ]]; then
         env "${curl_env[@]}" curl "${curl_opts[@]}" "$manifest_url"
@@ -343,13 +356,14 @@ backoff_sleep() {
 
 # Fetch manifest with retry/backoff
 fetch_manifest() {
+    local system_compatible="${1:-}"
     local attempt=1
     local max_attempts="$FETCH_RETRIES"
     local manifest=""
     local rc=0
 
     while [[ "$attempt" -le "$max_attempts" ]]; do
-        if manifest="$(fetch_manifest_once)"; then
+        if manifest="$(fetch_manifest_once "$system_compatible")"; then
             rc=0
         else
             rc=$?
@@ -395,6 +409,17 @@ is_update_available() {
     fi
 
     return 1
+}
+
+# True when the last recorded installation was this manifest token. Used for
+# manifests without a version, whose token (date, file name or hash) cannot be
+# compared with the installed bundle's version.
+is_token_installed() {
+    local token="$1"
+    [[ -r "${STATE_DIR}/last-update" ]] || return 1
+    jq -e --arg token "$token" \
+        '.status == "installed" and .version == $token' \
+        "${STATE_DIR}/last-update" >/dev/null 2>&1
 }
 
 # Trigger RAUC installation
@@ -506,7 +531,7 @@ install_update() {
     fi
 
     log_info "Using RAUC CLI install path"
-    if rauc install "$bundle_url"; then
+    if run_rauc install "$bundle_url"; then
         log_info "Update installed successfully. Reboot required."
         mkdir -p "$STATE_DIR"
         jq -n \
@@ -567,17 +592,22 @@ derive_manifest_version() {
 
 select_manifest_entry() {
     local manifest_json="$1"
+    local system_compatible="${2:-}"
     local entry=""
 
     # Support both:
     # - object manifest: { "bundle_url": "...", ... }
     # - list manifest: [ { "bundle_url": "...", ... }, ... ]
-    # For list manifests, prefer active entries when present, then the first item.
-    entry="$(echo "$manifest_json" | jq -c '
+    # A list may cover several products: entries for another compatible are
+    # dropped, entries that name none are kept. Prefer active entries, then the
+    # first item.
+    entry="$(echo "$manifest_json" | jq -c --arg compatible "$system_compatible" '
         if type == "object" then
             .
         elif type == "array" then
-            (
+            [ .[] | select((.compatible // "") as $c
+                           | $compatible == "" or $c == "" or $c == $compatible) ]
+            | (
               [ .[] | select((.active // true) == true and (.bundle_url // .url // empty) != "") ][0]
               // [ .[] | select((.bundle_url // .url // empty) != "") ][0]
               // .[0]
@@ -610,13 +640,18 @@ main() {
     installed_version=$(get_installed_version) || exit 1
     log_info "Installed version: $installed_version"
 
+    local system_compatible
+    system_compatible="$(get_system_compatible)"
+
     # Fetch manifest
     local manifest
-    manifest=$(fetch_manifest) || die "Failed to fetch manifest"
+    manifest=$(fetch_manifest "$system_compatible") || die "Failed to fetch manifest"
 
     # Parse manifest (supports object and array API shapes)
-    local manifest_entry available_version bundle_url compatible
-    manifest_entry="$(select_manifest_entry "$manifest")" || die "Invalid manifest: no usable entry"
+    local manifest_entry available_version entry_version bundle_url compatible
+    manifest_entry="$(select_manifest_entry "$manifest" "$system_compatible")" \
+        || die "Invalid manifest: no usable entry for ${system_compatible:-this device}"
+    entry_version="$(echo "$manifest_entry" | jq -r '.version // empty')"
     available_version="$(derive_manifest_version "$manifest" "$manifest_entry")"
     bundle_url=$(echo "$manifest_entry" | jq -r '.bundle_url // .url // empty')
     compatible=$(echo "$manifest_entry" | jq -r '.compatible // empty')
@@ -629,15 +664,15 @@ main() {
 
     # Check compatibility if specified in manifest
     if [[ -n "$compatible" ]]; then
-        local system_compatible
-        system_compatible="$(get_system_compatible)"
         if [[ "$compatible" != "$system_compatible" ]]; then
             die "Bundle not compatible: expected=$system_compatible got=$compatible"
         fi
     fi
 
     # Check if update needed
-    if is_update_available "$installed_version" "$available_version"; then
+    if [[ -z "$entry_version" ]] && is_token_installed "$available_version"; then
+        log_info "System is up to date: $available_version was the last installed release"
+    elif [[ -z "$entry_version" ]] || is_update_available "$installed_version" "$available_version"; then
         log_info "Update available: $installed_version -> $available_version"
         install_update "$bundle_url" "$available_version"
     else
