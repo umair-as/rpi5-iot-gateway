@@ -1,0 +1,37 @@
+From 19e19fa47c3b07104a956b500a9ab0458e9c937d Mon Sep 17 00:00:00 2001
+From: Richard Purdie <richard.purdie@linuxfoundation.org>
+Date: Sat, 5 Sep 2026 10:18:21 +0100
+Subject: [PATCH 3/4] kernel-module-split: Remove get_ext_mod
+
+This function is calling make on the kernel makefiles. Even through --dry-run is
+specificed, in my local tests it executes things and this is bad in itself.
+
+The function is called from a shell function meaning it is always expanded during
+parsing, which means we're executing make during every datastore parse, which is
+also very bad.
+
+Simplfy the function down to ${S} for now. If there is need to change that we can
+parameterise it but we need working/safe builds and this is the least worse alternative
+besides reverting the changes.
+
+Signed-off-by: Richard Purdie <richard.purdie@linuxfoundation.org>
+(cherry picked from commit 02890c1eff104de94ad22023232fd36baaf228dc)
+
+Upstream-Status: Backport [from https://git.openembedded.org/openembedded-core/commit/?id=02890c1eff104de94ad22023232fd36baaf228dc; adapted for wrynose: kernel_module.py hunk dropped, as wrynose never gained get_ext_mod()]
+---
+ meta/classes-recipe/kernel-module-split.bbclass | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/meta/classes-recipe/kernel-module-split.bbclass b/meta/classes-recipe/kernel-module-split.bbclass
+index c1ae319a2f..2a61cbd486 100644
+--- a/meta/classes-recipe/kernel-module-split.bbclass
++++ b/meta/classes-recipe/kernel-module-split.bbclass
+@@ -62,7 +62,7 @@ post_strip_kernel_modules_signing(){
+         oe_runmake \
+             -C ${KBUILD_OUTPUT}  \
+             MODLIB=${PKGD}${nonarch_base_libdir}/modules/${KERNEL_VERSION} \
+-            ${@'M=%s' % oe.kernel_module.get_ext_mod(d) if not "virtual/kernel" in d.getVar('PROVIDES') else ''} \
++            ${@'M=%s' % '${S}' if not "virtual/kernel" in d.getVar('PROVIDES') else ''} \
+             modules_sign
+     fi
+ }

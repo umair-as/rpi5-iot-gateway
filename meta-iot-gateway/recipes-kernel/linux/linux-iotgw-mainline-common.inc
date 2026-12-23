@@ -12,6 +12,9 @@ inherit iotgw-kernel-fragments
 # Inherited AFTER iotgw-kernel-fragments so its do_configure postfunc sees
 # the merged .config.
 inherit iotgw-kernel-module-sig-key
+# Fails do_package if the post-strip re-sign leaves any in-tree module
+# unsigned (CONFIG_MODULE_SIG_FORCE=y would reject it at load time).
+inherit iotgw-kernel-module-sig-verify
 require recipes-kernel/linux/linux-yocto.inc
 
 LINUX_VERSION_EXTENSION = ""
@@ -27,15 +30,15 @@ CVE_PRODUCT = "linux_kernel"
 CVE_VERSION = "${LINUX_VERSION}"
 
 # Pinned revision for reproducible CI/release builds. SRCREV_machine tracks a
-# released linux-6.18.y tag (not the moving branch tip): v6.18.65. Floor
+# released linux-6.18.y tag (not the moving branch tip): v6.18.70. Floor
 # v6.18.37: it carries the Bluetooth close-path use-after-free fixes (the .34
 # hci_uart / l2cap / ISO / hci_conn / bnep batch) that close the
 # hci_sock_release -> sk_destruct -> reuseport UAF on HCI-socket close.
 # Bump LINUX_VERSION (linux-iotgw-mainline_6.18.bb) with it.
 # SRCREV_meta pins yocto-kernel-cache on the branch matching the kernel
 # series (yocto-6.18); move both together on a series change.
-SRCREV_machine = "4700e3adf3b24b39dd4929e9c6d62811ba3ccea8"
-SRCREV_meta = "03eefba5e2b51af531fee31cf9705613a45d3688"
+SRCREV_machine = "faea3d7bf80f735e5d82e7aff9702cf9001fdb07"
+SRCREV_meta = "a14d65380334342cbf01ce4760fbad03569a85a3"
 SRCREV_FORMAT = "machine_meta"
 
 KCONFIG_MODE = "--alldefconfig"
@@ -86,15 +89,6 @@ SRC_URI:append = " \
     file://0009-pmdomain-bcm-bcm2835-power-Prepare-to-support-BCM271.patch \
     file://0010-mfd-bcm2835-pm-Introduce-SoC-specific-type-identifie.patch \
     file://0011-mfd-bcm2835-pm-Add-BCM2712-PM-device-support.patch \
-"
-# CVE fixes with no linux-6.18.y backport yet, for code this kernel compiles:
-# CVE-2026-46017 (THP deferred split queue vs migration) and CVE-2026-46153
-# (8021q egress QoS map leak; 0014 is the RCU conversion 0015 builds on).
-# Drop each once a 6.18.y stable release carries it.
-SRC_URI:append = " \
-    file://0013-mm-fix-deferred-split-queue-races-during-migration.patch \
-    file://0014-8021q-use-RCU-for-egress-QoS-mappings.patch \
-    file://0015-8021q-delete-cleared-egress-QoS-mappings.patch \
 "
 # A connected HDMI sink without a readable EDID (panel powered off, cable in)
 # makes the HDMI state helper warn on every atomic check; warn once instead.

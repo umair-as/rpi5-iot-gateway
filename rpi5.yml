@@ -23,16 +23,35 @@ repos:
 
   openembedded-core:
     url: https://git.openembedded.org/openembedded-core
-    # wrynose branch tip, 2026-11-20.
-    commit: 16a03ed6c2db2fa1d7edac4f288a74958a00eb9f
+    # wrynose branch tip, 2026-12-16.
+    commit: 005751ae88bc419529d88956863050e51c0d4336
     layers:
       meta:
+    patches:
+      # Strip signed kernel modules and re-sign them (YOCTO #12927), instead of
+      # skipping them. The skip also left every signed module without a source
+      # list, so SPDX and the CVE scan saw only the sources built into the
+      # kernel image. On master since 2026-09, not in wrynose; drop this block
+      # when the pin carries the series. 0003 is adapted, the rest verbatim.
+      # iotgw-kernel-module-sig-verify checks the signed result.
+      0001-kernel-resign-after-strip:
+        repo: rpi5-iot-gw
+        path: patches/openembedded-core/0001-kernel-re-sign-kernel-modules-after-package-strippin.patch
+      0002-package-remove-signed-module-skip:
+        repo: rpi5-iot-gw
+        path: patches/openembedded-core/0002-package.py-remove-stripping-and-splitting-skip-for-s.patch
+      0003-kernel-module-split-remove-get-ext-mod:
+        repo: rpi5-iot-gw
+        path: patches/openembedded-core/0003-kernel-module-split-Remove-get_ext_mod.patch
+      0004-kernel-module-split-skip-compressed:
+        repo: rpi5-iot-gw
+        path: patches/openembedded-core/0004-kernel-module-split-don-t-re-sign-compressed-kernel-.patch
 
   meta-openembedded:
     url: https://git.openembedded.org/meta-openembedded
-    # wrynose branch tip, 2026-11-09. Shares oe-core's class/python API, so it
+    # wrynose branch tip, 2026-12-01. Shares oe-core's class/python API, so it
     # moves in lockstep with the poky cluster above.
-    commit: c0fcd7cca3760ef24e087ac4a31b8f357cb204da
+    commit: e720cf76b3437f106682805e21e9dfcd0558d6ea
     layers:
       meta-oe:
       meta-python:
@@ -43,14 +62,14 @@ repos:
     url: https://github.com/agherzan/meta-raspberrypi.git
     # wrynose branch tip, pinned by commit.
     branch: wrynose
-    commit: 919588393f41b48cb6c5d832aa35e58a19b6762d
+    commit: 809418d583e39c6747c3c81f9d2f2c26aa78930c
 
   meta-virtualization:
     url: https://git.yoctoproject.org/meta-virtualization
-    # wrynose branch tip, 2026-11-16. Moves independently of the poky cluster:
+    # wrynose branch tip, 2026-12-18. Moves independently of the poky cluster:
     # it is mostly container-stack CVE fixes and declares no newer oe-core API.
     branch: wrynose
-    commit: f27e2594ab43f4e596eb8e287e7e446ef4064810
+    commit: 1ee467f53b170aa6a86283942c31885af15c3bb6
 
   # Rust and cargo come from OE-core; Rust recipes (tpm-ops) use its `cargo`
   # class.

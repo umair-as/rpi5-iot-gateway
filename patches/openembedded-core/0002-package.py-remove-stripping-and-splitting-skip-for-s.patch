@@ -1,0 +1,81 @@
+From bc6508eb69b5844c5c41eedf01c92fcd6716d949 Mon Sep 17 00:00:00 2001
+From: Anis Bougrine <anis.bougrine10@gmail.com>
+Date: Thu, 27 Aug 2026 01:34:14 +0200
+Subject: [PATCH 2/4] package.py: remove stripping and splitting skip for
+ signed kernel modules
+
+Fixes [YOCTO #12927]
+
+Now kernel modules are re-signed after package stripping process.
+Therefore, they can be stripped and splitted securely.
+
+Reported-by: Ross Burton <ross.burton@arm.com>
+Signed-off-by: Anis Bougrine <anis.bougrine10@gmail.com>
+Signed-off-by: Mathieu Dubois-Briand <mathieu.dubois-briand@bootlin.com>
+Signed-off-by: Richard Purdie <richard.purdie@linuxfoundation.org>
+(cherry picked from commit 1a330e61be8953aee5ef31a066e83a23eb8ac950)
+
+Upstream-Status: Backport [https://git.openembedded.org/openembedded-core/commit/?id=1a330e61be8953aee5ef31a066e83a23eb8ac950]
+---
+ meta/lib/oe/package.py | 26 +++-----------------------
+ 1 file changed, 3 insertions(+), 23 deletions(-)
+
+diff --git a/meta/lib/oe/package.py b/meta/lib/oe/package.py
+index c375acc124..82df607f04 100644
+--- a/meta/lib/oe/package.py
++++ b/meta/lib/oe/package.py
+@@ -36,16 +36,9 @@ def runstrip(file, elftype, strip, extra_strip_sections=''):
+         os.chmod(file, newmode)
+ 
+     stripcmd = [strip]
+-    skip_strip = False
+-    # kernel module: use --strip-debug and --preserve-dates (required for
+-    # module signing to remain valid after stripping)
++    # kernel module
+     if elftype & 16:
+-        if is_kernel_module_signed(file):
+-            bb.debug(1, "Skip strip on signed module %s" % file)
+-            skip_strip = True
+-        else:
+-            stripcmd.extend(["--strip-debug", "--remove-section=.comment",
+-                "--remove-section=.note", "--preserve-dates"])
++        stripcmd.extend(["--strip-debug", "--remove-section=.comment", "--remove-section=.note"])
+     # .so and shared library
+     elif ".so" in file and elftype & 8:
+         stripcmd.extend(["--remove-section=.comment", "--remove-section=.note", "--strip-unneeded"])
+@@ -59,8 +52,7 @@ def runstrip(file, elftype, strip, extra_strip_sections=''):
+     stripcmd.append(file)
+     bb.debug(1, "runstrip: %s" % stripcmd)
+ 
+-    if not skip_strip:
+-        output = subprocess.check_output(stripcmd, stderr=subprocess.STDOUT)
++    output = subprocess.check_output(stripcmd, stderr=subprocess.STDOUT)
+ 
+     if newmode:
+         os.chmod(file, origmode)
+@@ -70,13 +62,6 @@ def is_kernel_module(path):
+     with open(path) as f:
+         return mmap.mmap(f.fileno(), 0, prot=mmap.PROT_READ).find(b"vermagic=") >= 0
+ 
+-# Detect if .ko module is signed
+-def is_kernel_module_signed(path):
+-    with open(path, "rb") as f:
+-        f.seek(-28, 2)
+-        module_tail = f.read()
+-        return "Module signature appended" in "".join(chr(c) for c in bytearray(module_tail))
+-
+ # Return type (bits):
+ # 0 - not elf
+ # 1 - ELF
+@@ -810,11 +795,6 @@ def splitdebuginfo(file, dvar, dv, d):
+     debugfile = dvar + dest
+     sources = []
+ 
+-    if file.endswith(".ko") and file.find("/lib/modules/") != -1:
+-        if oe.package.is_kernel_module_signed(file):
+-            bb.debug(1, "Skip strip on signed module %s" % file)
+-            return (file, sources)
+-
+     # Split the file...
+     bb.utils.mkdirhier(os.path.dirname(debugfile))
+     #bb.note("Split %s -> %s" % (file, debugfile))

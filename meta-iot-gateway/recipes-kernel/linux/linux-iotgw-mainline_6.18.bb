@@ -3,7 +3,7 @@ require recipes-kernel/linux/linux-iotgw-mainline-common.inc
 # CVE exclusions
 include recipes-kernel/linux/cve-exclusion.inc
 
-LINUX_VERSION ?= "6.18.65"
+LINUX_VERSION ?= "6.18.70"
 KERNEL_VERSION_SANITY_SKIP = "1"
 
 BRANCH ?= "linux-6.18.y"
