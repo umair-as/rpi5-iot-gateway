@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+OTA can log in with a key that stays in the TPM, SSH is post-quantum only, and three
+faults that could stop or freeze a boot are fixed. No binaries are published. The
+dev image was tested on the board from the same sources, before the version bump.
+
+**Read this before deploying anything from this release.**
+
+- **SSH clients need a post-quantum key exchange** (`mlkem768x25519-sha256` or
+  `sntrup761x25519-sha512`). ECDSA host and login keys and RSA keys below 3072
+  bits are refused. Check your client and key before updating a remote device.
+- **DX-M1 cards need firmware 2.7.6 or newer.** DX-RT 3.5.1 refuses older
+  firmware, and an OTA does not update the card.
+- **OTA does not replace U-Boot.** The U-Boot side of the watchdog handover
+  reaches an existing device only through `iotgw-rpi-bootfiles-update`
+  (`docs/RAUC_UPDATE.md`).
+- **Build configuration:** the single-certificate RAUC keyring mode is gone. The
+  default TPM key for OTA is now `handle:0x81000010` through the `tpm2` provider.
+- **Prod and desktop were only parsed** for this release, not built or tested.
+- **Not tested:** the reset of a frozen boot, recovery after the TPM key is lost,
+  the password hash of a newly created user.
+- **CVE scan, not triaged.** Dev image, databases of 2026-12-22 (cvelistV5
+  `2885d173`, NVD `7a561a08`), kernel rows re-derived from the kernel CNA feed of
+  the same day (`vulns` `0742804fc`): **271 Unpatched (kernel 83, other 188)**.
+  No open row is in the CISA KEV catalogue of 2026-12-22. Kernel module sources
+  are now visible to the scanner.
+
+### Added
+- `IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"`: RAUC streams bundles with a TPM key.
+  Opt-in; the build fails if a prerequisite is missing. Slower than the file
+  key, see `docs/OTA_UPDATE.md`.
+- OpenSSH 10.6p2 with an ML-DSA-44/Ed25519 host key.
+- Fan control through the RP1 PWM.
+- eBPF lab tools, kernel options and SELinux rules behind `IOTGW_ENABLE_BTF_CORE_DEV`.
+- A documented CVE maintenance policy, `docs/LAYER_COMPATIBILITY.md`, and shared
+  agent evidence and handoff workflows.
+
+### Changed
+- Kernel 6.18.70 on the December wrynose pins; nftables only, 9P off.
+- The TPM is part of every image, the DX-M1 of every image but prod.
+- DX-M1 driver 2.7.1, DX-RT 3.5.1, DX-Stream 3.2.1; tpm-ops 0.4.0; nodejs-bin
+  24.22.3; otbr-webui 0.1.2.
+- The observability recipes are masked unless `IOTGW_ENABLE_OBSERVABILITY = "1"`.
+- Makefile targets are consolidated; `make help` lists them.
+
+### Removed
+- The flat RAUC keyring mode and `generate-rauc-certs.sh`.
+- The unused `bootfiles-updater` and `rpi-bootimage` recipes.
+
+### Fixed
+- An enforcing boot stopped when `bpf` came before `selinux` in `CONFIG_LSM`.
+- U-Boot stopped the watchdog before starting the kernel; it now stays armed.
+- A failed PCIe read stopped the system with a fatal SError.
+- A crash during the first boot could leave empty OTA certificates on `/data`.
+- The encrypted store set-up could format a store that already held data.
+- The update check chooses the release for its own product and compares real versions.
+- FIT signing is atomic, keeps the originals on failure and no longer leaks the PIN.
+- Signed kernel modules are stripped and re-signed, so scans list their sources.
+
 ## [0.7.0] - 2026-11-19
 
 Authenticates the root filesystem with dm-verity under the signed FIT, boots
@@ -358,7 +417,8 @@ OTA — the RAUC compatible string does not guard the release-track jump.
 - Added adaptive OTA benchmark and troubleshooting guidance for field validation.
 - Added HTTPS streaming OTA notes and refreshed operational docs for build/partition/security flows.
 
-[Unreleased]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/umair-as/rpi5-iot-gateway/compare/v0.4.0...v0.5.0
