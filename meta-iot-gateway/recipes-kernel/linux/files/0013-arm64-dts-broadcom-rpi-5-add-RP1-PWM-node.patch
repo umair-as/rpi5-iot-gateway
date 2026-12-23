@@ -1,0 +1,70 @@
+From 44aea8d7016e2e7e224cc756d8799a2aade9547e Mon Sep 17 00:00:00 2001
+From: Stanimir Varbanov <svarbanov@suse.de>
+Date: Mon, 28 Sep 2026 16:42:42 +0200
+Subject: [PATCH] arm64: dts: broadcom: rpi-5: Add RP1 PWM node
+
+The RP1 chipset used on the Raspberry Pi 5 features an integrated
+PWM controller to drive the cooling fan.
+
+Add the corresponding DT node for this PWM controller.
+
+Signed-off-by: Stanimir Varbanov <svarbanov@suse.de>
+Co-developed-by: Andrea della Porta <andrea.porta@suse.com>
+Signed-off-by: Andrea della Porta <andrea.porta@suse.com>
+Link: https://lore.kernel.org/r/ad9bc35d7c30f7925fed4c6621ed0f67c39c3f09.1790606188.git.andrea.porta@suse.com
+Signed-off-by: Florian Fainelli <florian.fainelli@broadcom.com>
+
+Upstream-Status: Backport [v7.4-rc1, commit 44aea8d7016e2e7e224cc756d8799a2aade9547e; adapted for 6.18: rp1-common.dtsi lacks the nodes the upstream hunk context needs, so the pwm node sits after rp1_eth, clear of the SPI0 patch, and the &rp1_pwm1 override before &rp1_gpio]
+---
+ arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts | 12 ++++++++++++
+ arch/arm64/boot/dts/broadcom/rp1-common.dtsi     | 10 ++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+index 4ccacb6..f134fc6 100644
+--- a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
++++ b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+@@ -50,7 +50,19 @@
+ 	};
+ };
+ 
++&rp1_pwm1 {
++	pinctrl-0 = <&fan_pwm_default_state>;
++	pinctrl-names = "default";
++	status = "okay";
++};
++
+ &rp1_gpio {
++	fan_pwm_default_state: fan-pwm-default-state {
++		function = "pwm1";
++		pins = "gpio45";
++		bias-pull-down;
++	};
++
+ 	usb_vbus_default_state: usb-vbus-default-state {
+ 		function = "vbus1";
+ 		groups = "vbus1";
+diff --git a/arch/arm64/boot/dts/broadcom/rp1-common.dtsi b/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
+index 5a815c3..3ce91f3 100644
+--- a/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
++++ b/arch/arm64/boot/dts/broadcom/rp1-common.dtsi
+@@ -56,6 +56,16 @@ pci_ep_bus: pci-ep-bus@1 {
+ 		#size-cells = <0>;
+ 	};
+ 
++	rp1_pwm1: pwm@4009c000 {
++		compatible = "raspberrypi,rp1-pwm";
++		reg = <0x00 0x4009c000  0x0 0x100>;
++		clocks = <&rp1_clocks RP1_CLK_PWM1>;
++		assigned-clocks = <&rp1_clocks RP1_CLK_PWM1>;
++		assigned-clock-rates = <50000000>;
++		#pwm-cells = <3>;
++		status = "disabled";
++	};
++
+ 	rp1_usb0: usb@40200000 {
+ 		compatible = "snps,dwc3";
+ 		reg = <0x00 0x40200000  0x0 0x100000>;
+-- 
+2.43.0
+

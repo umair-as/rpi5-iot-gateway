@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Umair Ahmed Shah <11776979+umair-as@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 17:19:37 +0100
+Subject: [PATCH] arm64: dts: broadcom: bcm2712-rpi-5-b: add fan cooling to
+ cpu-thermal
+
+The Raspberry Pi 5 fan header is driven by RP1 PWM1 channel 3 on
+GPIO45. Add a pwm-fan node on it and bind it to the cpu-thermal zone
+with four active trips, so the fan speed follows the SoC temperature.
+
+Policy as the Raspberry Pi downstream tree ships it: trips at 50, 60,
+67.5 and 75 C with 5 C hysteresis select fan levels 75, 125, 175 and
+250 of 255; the critical trip also selects the top level. The PWM runs
+inverted at a 41566 ns period, as on the downstream board.
+
+Differences from the downstream nodes: the fan is enabled here rather
+than through a firmware override, the deprecated cooling-min-state and
+cooling-max-state properties are dropped, cooling-map children are
+named map-* as thermal-zones.yaml requires, and the downstream
+rpm-regmap properties are left out because mainline pwm-fan has no
+regmap tachometer.
+
+Upstream-Status: Backport [from raspberrypi/linux rpi-6.18.y bcm2712-rpi-5-b.dts at commit c68d8226d082; adapted for mainline 6.18]
+---
+ arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts | 67 ++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+index f134fc6..78cb764 100644
+--- a/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
++++ b/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
+@@ -17,6 +17,7 @@
+ /dts-v1/;
+ 
+ #include "bcm2712-rpi-5-b-ovl-rp1.dts"
++#include <dt-bindings/pwm/pwm.h>
+ 
+ / {
+ 	aliases {
+@@ -75,6 +76,72 @@
+ 	status = "okay";
+ };
+ 
++/ {
++	fan: fan {
++		compatible = "pwm-fan";
++		#cooling-cells = <2>;
++		cooling-levels = <0 75 125 175 250>;
++		pwms = <&rp1_pwm1 3 41566 PWM_POLARITY_INVERTED>;
++	};
++
++	thermal-zones {
++		cpu-thermal {
++			trips {
++				cpu_tepid: cpu-tepid {
++					temperature = <50000>;
++					hysteresis = <5000>;
++					type = "active";
++				};
++
++				cpu_warm: cpu-warm {
++					temperature = <60000>;
++					hysteresis = <5000>;
++					type = "active";
++				};
++
++				cpu_hot: cpu-hot {
++					temperature = <67500>;
++					hysteresis = <5000>;
++					type = "active";
++				};
++
++				cpu_vhot: cpu-vhot {
++					temperature = <75000>;
++					hysteresis = <5000>;
++					type = "active";
++				};
++			};
++
++			cooling-maps {
++				map-tepid {
++					trip = <&cpu_tepid>;
++					cooling-device = <&fan 1 1>;
++				};
++
++				map-warm {
++					trip = <&cpu_warm>;
++					cooling-device = <&fan 2 2>;
++				};
++
++				map-hot {
++					trip = <&cpu_hot>;
++					cooling-device = <&fan 3 3>;
++				};
++
++				map-vhot {
++					trip = <&cpu_vhot>;
++					cooling-device = <&fan 4 4>;
++				};
++
++				map-crit {
++					trip = <&cpu_crit>;
++					cooling-device = <&fan 4 4>;
++				};
++			};
++		};
++	};
++};
++
+ &rp1_usb1 {
+ 	status = "okay";
+ };
+-- 
+2.43.0
+
