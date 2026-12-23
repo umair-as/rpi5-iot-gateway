@@ -177,7 +177,13 @@ def vulns(tmp_path):
         "CVE-2025-0005": [pair("0", "0")],
         # fixed on our branch only after our release
         "CVE-2025-0006": [pair("6.18", "6.18.60"), pair("6.18", "6.19")],
-    }, rejected=["CVE-2025-0007"])
+        # one introduction fixed on our branch, a second one never fixed
+        "CVE-2025-0009": [pair("6.18.32", "6.18.36"), "6.18.33:%s:0:0" % ("c" * 40)],
+        # the unfixed second introduction is on a branch we do not contain
+        "CVE-2025-0010": [pair("6.18.32", "6.18.36"), "6.12.90:%s:0:0" % ("c" * 40)],
+        # a prefix of the rejected CVE-2025-00111
+        "CVE-2025-0011": [pair("6.15", "6.19")],
+    }, rejected=["CVE-2025-0007", "CVE-2025-00111"])
 
 
 @pytest.mark.parametrize("cve,verdict", [
@@ -189,6 +195,9 @@ def vulns(tmp_path):
     ("CVE-2025-0006", "AFFECTED"),
     ("CVE-2025-0007", "rejected"),
     ("CVE-2025-0008", "no-dyad"),
+    ("CVE-2025-0009", "PARTIAL"),
+    ("CVE-2025-0010", "fixed"),
+    ("CVE-2025-0011", "AFFECTED"),
 ])
 def test_dyad_verdicts(vulns, cve, verdict):
     assert cve_compare.dyad_verdict(str(vulns), "6.18.59", cve)[0] == verdict

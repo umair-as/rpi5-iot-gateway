@@ -82,6 +82,18 @@ def classify_license(expr):
     return "unknown", "MEDIUM"
 
 
+# Report order, riskiest first; also breaks ties within a risk level.
+CATEGORIES = ("proprietary", "copyleft-strong", "copyleft-weak",
+              "permissive", "public_domain", "custom", "unknown")
+RISKS = ("HIGH", "MEDIUM", "LOW")
+
+
+def classify_package(exprs):
+    """(category, risk) of a package: its riskiest licence expression."""
+    return min((classify_license(e) for e in exprs or ("",)),
+               key=lambda c: (RISKS.index(c[1]), CATEGORIES.index(c[0])))
+
+
 def recipe_key(spdx_id):
     """The per-recipe document segment after /spdxdocs/ — the node join key.
 
@@ -104,7 +116,7 @@ def write_sbom_csv(path, packages, licenses_by_recipe):
             key = recipe_key(pkg.get("spdxId", ""))
             exprs = sorted(licenses_by_recipe.get(key, set()))
             licenses = " | ".join(exprs) or "NOASSERTION"
-            category, risk = classify_license(exprs[0] if exprs else "")
+            category, risk = classify_package(exprs)
             w.writerow([
                 pkg.get("name", ""), pkg.get("software_packageVersion", ""),
                 licenses, category, risk,
@@ -176,12 +188,11 @@ def main(argv):
         if p == "source" and not pkg.get("software_downloadLocation"):
             source_no_url.append(pkg.get("name", "?"))
 
-    # Per-package category tally (each package counted once by its license).
+    # Per-package category tally (each package counted once, by its riskiest license).
     packages_by_category = {}
     for pkg in packages:
-        expr = next(iter(licenses_by_recipe.get(
-            recipe_key(pkg.get("spdxId", "")), set())), "NOASSERTION")
-        category, _ = classify_license(expr)
+        category, _ = classify_package(licenses_by_recipe.get(
+            recipe_key(pkg.get("spdxId", "")), set()))
         packages_by_category[category] = packages_by_category.get(category, 0) + 1
 
     print("\n=== inventory ===")
@@ -196,8 +207,7 @@ def main(argv):
           % len(source_no_url))
 
     print("\n=== license categories (by package) ===")
-    for category in ("proprietary", "copyleft-strong", "copyleft-weak",
-                     "permissive", "public_domain", "custom", "unknown"):
+    for category in CATEGORIES:
         if packages_by_category.get(category):
             print("  %-16s %5d" % (category, packages_by_category[category]))
 

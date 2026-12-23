@@ -290,21 +290,39 @@ section "Quick dmesg sanity"
 #   - dw_spi_mmio DMA init failure (driver falls back to PIO, SPI still works)
 #   - Infineon SLB9670/9672 self-test error (256) — kernel does manual startup, recovers
 benign='brcm-pcie.*link down|dw_spi_mmio.*DMA init failed|tpm tpm0: A TPM error \(256\) occurred attempting the self test|no PMU driver|will be ignored'
-# DEEPX DX-M1 vendor driver, dx-driver 2.6.0 (SRCREV 7074748e): a successful
+# DEEPX DX-M1 vendor driver, dx-driver 2.7.1 (SRCREV 815a0383): a successful
 # probe of the card on the external PCIe port logs these three lines at err
 # level. Matched as whole messages, so any other dx_dma_pcie or debugfs error
 # still fails. Re-check the exact text on every dx-driver re-pin.
 dx_probe_noise='dx_dma_pcie 0001:01:00\.0: dw->dx_ver: 3
 debugfs: '\''0001:01:00\.0'\'' already exists in '\''dmaengine'\''
 dx_dma_pcie 0001:01:00\.0: \[dx_dma_pcie_probe\] Probe Done!!'
-kernel_errs=$(journalctl -k -p err --no-pager -q -b -o cat 2>/dev/null \
-    | grep -vE "$benign" | grep -vxE "$dx_probe_noise")
-err_count=$(printf '%s' "$kernel_errs" | grep -c .)
-if [ "$err_count" -eq 0 ]; then
-    say_pass "no kernel errors at level err+ this boot"
+# brcmfmac logs this one frame type at err level on this board; Wi-Fi works.
+# Only the exact whole message is ignored, and the ignored lines are counted.
+wifi_noise='ieee80211 phy0: brcmf_p2p_send_action_frame: Unknown Frame: category 0x5, action 0x1'
+# An empty error list means something only if the journal could be read and
+# holds kernel messages of this boot.
+if ! kernel_any=$(journalctl -k --no-pager -q -b -n 1 -o cat 2>/dev/null) \
+    || ! kernel_raw=$(journalctl -k -p err --no-pager -q -b -o cat 2>/dev/null); then
+    say_fail "kernel errors: journalctl failed, nothing was checked"
+elif [ -z "$kernel_any" ]; then
+    say_skip "kernel errors" "no kernel messages of this boot readable; not evidence of zero"
 else
-    say_fail "$err_count kernel error lines this boot (journalctl -k -p err -b)"
-    printf '%s\n' "$kernel_errs" | head -10 | sed 's/^/      /'
+    wifi_ignored=$(printf '%s\n' "$kernel_raw" | grep -cxF "$wifi_noise")
+    # grep exits 1 when no line is left and above 1 on a real error.
+    kernel_errs=$(printf '%s\n' "$kernel_raw" | grep -vE "$benign" \
+        | grep -vxE "$dx_probe_noise" | grep -vxF "$wifi_noise" | grep .
+        for rc in "${PIPESTATUS[@]}"; do [ "$rc" -le 1 ] || exit 2; done)
+    filter_rc=$?
+    err_count=$(printf '%s' "$kernel_errs" | grep -c .)
+    if [ "$filter_rc" -ne 0 ]; then
+        say_fail "kernel errors: filtering the journal failed, nothing was checked"
+    elif [ "$err_count" -eq 0 ]; then
+        say_pass "no kernel errors at level err+ this boot ($wifi_ignored known Wi-Fi message(s) ignored)"
+    else
+        say_fail "$err_count kernel error lines this boot (journalctl -k -p err -b; $wifi_ignored known Wi-Fi message(s) ignored)"
+        printf '%s\n' "$kernel_errs" | head -10 | sed 's/^/      /'
+    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -397,11 +415,23 @@ esac
 # keep it on the logs when this script is streamed over SSH. A non-zero count
 # is listed for triage, not a failure here. staff_t cannot read audit.log.
 if [ -r /var/log/audit/audit.log ] && command -v ausearch >/dev/null 2>&1; then
-    avc=$(ausearch --input-logs -m avc,user_avc -ts boot </dev/null 2>/dev/null | grep -c 'avc:[[:space:]]*denied')
-    if [ "${avc:-0}" -eq 0 ]; then
-        say_pass "no AVC denials logged this boot"
+    # Both counts come from one read, so a failed read cannot look like zero.
+    avc_counts=$(ausearch --input-logs -ts boot </dev/null 2>/dev/null | LC_ALL=C awk '
+        /^type=/ { records++ }
+        /^type=(AVC|USER_AVC) / && /avc:[ \t]*denied/ { denied++ }
+        END { print records + 0, denied + 0 }'
+        [ "${PIPESTATUS[*]}" = "0 0" ])
+    avc_rc=$?
+    avc_records=${avc_counts%% *}
+    avc=${avc_counts##* }
+    if [ "$avc_rc" -ne 0 ]; then
+        say_skip "AVC denials" "reading audit.log failed or stopped early (${avc_records:-0} records seen); not evidence of zero"
+    elif [ "${avc_records:-0}" -eq 0 ]; then
+        say_skip "AVC denials" "ausearch returned no records for this boot; not evidence of zero"
+    elif [ "$avc" -eq 0 ]; then
+        say_pass "no AVC denials logged this boot ($avc_records audit records read)"
     else
-        say_skip "AVC denials" "$avc this boot in audit.log; review them"
+        say_skip "AVC denials" "$avc this boot in $avc_records audit records; review them"
     fi
 else
     say_skip "AVC denials" "audit.log not readable from this domain"

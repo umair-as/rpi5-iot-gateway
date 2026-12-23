@@ -440,6 +440,11 @@ if [ $SELINUX = 1 ] && [ $AUDIT_READABLE = 1 ]; then
     rf=$(printf '%s\n' "$out" | sed -n 's/^PROBE_REFUSALS_FROM //p'); rt=$(printf '%s\n' "$out" | sed -n 's/^PROBE_REFUSALS_TO //p')
     say_info "$(avc_since "$rf" | awk -v b="$rt" -F'[(:]' '$2 + 0 <= b + 0' | wc -l) denial(s) from the refused starts, as expected"
     av=$(avc_since "$T0" "$rf" "$rt")
+    # No container runs in an administrator role: those denials belong to other
+    # checks or shells active at the same time. Shown, not counted.
+    adm=$(printf '%s\n' "$av" | grep -a 'scontext=[^ ]*:sysadm_r:')
+    av=$(printf '%s\n' "$av" | grep -av 'scontext=[^ ]*:sysadm_r:')
+    [ -z "$adm" ] || evidence "administrator-shell denials in the same window, not counted" sh -c "printf '%s\n' \"\$0\" | head -20" "$adm"
     if [ -z "$av" ]; then say_pass "0 AVC denials since the fixture started, outside the refused starts"
     else say_fail "$(echo "$av" | wc -l) AVC denial(s) during the run"; evidence "denials" sh -c "printf '%s\n' \"\$0\" | head -20" "$av"; fi
 elif [ $SELINUX = 1 ]; then

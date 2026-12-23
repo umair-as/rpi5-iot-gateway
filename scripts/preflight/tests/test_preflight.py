@@ -69,6 +69,19 @@ def test_recipe_names_from_bbappend_and_packagegroups_skipped():
     assert pf.recipe_names(L + "recipes-kernel/linux/files/0001.patch") == set()
 
 
+def test_no_image_or_bundle_recipe_gets_do_patch():
+    """Their do_unpack or rootfs depends on built images: -c patch is no quick check."""
+    builds_images = re.compile(r"^inherit\b.*\b(bundle|image|core-image)\b", re.MULTILINE)
+    layer = pf.REPO / L
+    sources = [f for ext in ("bb", "inc") for f in layer.glob(f"recipes-*/*/*.{ext}")]
+    dirs = {f.parent for f in sources if builds_images.search(f.read_text())}
+    # An OCI image recipe has no such dependency before do_patch.
+    dirs.discard(layer / "recipes-connectivity/otbr")
+    assert layer / "recipes-ota/bundles" in dirs
+    for d in dirs:
+        assert pf.recipe_names(f"{d.relative_to(pf.REPO)}/x") == set(), d
+
+
 def test_targeted_task_drops_parse(capsys):
     pf.main(["--plan", "--paths", L + "conf/distro/iotgw.conf",
              L + "recipes-security/refpolicy/files/policy/iotgw.te"])

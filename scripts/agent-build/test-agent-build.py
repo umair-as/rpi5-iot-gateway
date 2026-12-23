@@ -643,6 +643,57 @@ class StatusUnitTest(unittest.TestCase):
         )
         self.assertEqual(self.ab.wait(self.run_dir, timeout=0.05, interval=0.01), 3)
 
+    def test_a_failed_task_is_reported_while_the_run_goes_on(self):
+        self.panes("%1 0")
+        log = self.run_dir / "terminal.log"
+        log.write_bytes(b"Currently  1 running tasks (3 of 9)\r\n")
+        self.assertNotIn("failed_tasks", self.ab.status_of(self.run_dir))
+
+        def wait(first_failure):
+            return self.ab.wait(
+                self.run_dir,
+                timeout=0.03,
+                interval=0.01,
+                first_failure=first_failure,
+            )
+
+        self.assertEqual(wait(True), 3)
+        # Two failures interleaved, with the colour and cursor codes of a real
+        # terminal; the third names no log.
+        with log.open("ab") as fh:
+            for line in (
+                b"ERROR\x1b[0m: \x1b[31mLogfile of failure stored in: /w/a/1.0/temp/log.do_package.7",
+                b"ERROR\x1b[0m: \x1b[31mLogfile of failure stored in: /w/b-x/2/temp/log.do_package.8",
+                b"\x1b[11A\x1b[JERROR\x1b[0m: \x1b[31mTask (/l/a_1.0.bb:do_package) failed with exit code '1'",
+                b"ERROR\x1b[0m: Task (/l/b-x_2.bb:do_package) failed with exit code '1'",
+                b"ERROR\x1b[0m: Task (/l/c_3.bb:do_fetch) failed with exit code '1'",
+                b"Waiting for 1 running task to finish:",
+            ):
+                fh.write(b"\x1b[1;31m" + line + b"\x1b[0m\r\n")
+        state = self.ab.status_of(self.run_dir)
+        self.assertEqual(state["state"], "running")
+        self.assertEqual(
+            state["failed_tasks"],
+            [
+                {
+                    "task": "/l/a_1.0.bb:do_package",
+                    "log": "/w/a/1.0/temp/log.do_package.7",
+                },
+                {
+                    "task": "/l/b-x_2.bb:do_package",
+                    "log": "/w/b-x/2/temp/log.do_package.8",
+                },
+                {"task": "/l/c_3.bb:do_fetch", "log": None},
+            ],
+        )
+        self.assertEqual(wait(True), 4)
+        self.assertEqual(wait(False), 3)
+        # A finished run keeps its own exit code.
+        (self.run_dir / "result.json").write_text(
+            json.dumps({"exit_code": 2, "finished": "t"})
+        )
+        self.assertEqual(wait(True), 1)
+
     def test_progress_shows_the_shutdown(self):
         log = self.run_dir / "terminal.log"
         log.write_text(

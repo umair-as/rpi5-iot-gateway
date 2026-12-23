@@ -94,20 +94,24 @@ def contains(target, version):
 def dyad_verdict(vulns_dir, target, cve):
     """(verdict, evidence) for one CVE against kernel version `target`.
 
-    verdict: fixed | not-introduced | AFFECTED | rejected | no-dyad.
+    verdict: fixed | PARTIAL | not-introduced | AFFECTED | rejected | no-dyad.
+    PARTIAL: one introduction in our history is fixed there, another is not
+    (typically a fix that was itself incomplete); read the commits.
     Reads only cve/published/<year>/<CVE>.dyad and cve/rejected/<year>/.
     """
     parts = cve.split("-")
     if len(parts) < 3:
         raise ValueError("not a CVE id: %r" % cve)
     year = parts[1]
+    # "<CVE>.*", not "<CVE>*": CVE-2025-1234 must not match CVE-2025-12345.
     if glob.glob(os.path.join(vulns_dir, "cve", "rejected", year,
-                              glob.escape(cve) + "*")):
+                              glob.escape(cve) + ".*")):
         return "rejected", ""
     path = os.path.join(vulns_dir, "cve", "published", year, cve + ".dyad")
     if not os.path.exists(path):
         return "no-dyad", ""
     pairs = []
+    fixed_by_intro = {}  # (version, sha) of the introduction -> fixed for us?
     with open(path) as f:
         for line in f:
             line = line.strip()
@@ -118,9 +122,14 @@ def dyad_verdict(vulns_dir, target, cve):
             if len(fields) != 4:
                 raise ValueError("%s: malformed dyad line %r" % (path, line))
             pairs.append((fields[0], fields[2]))
+            intro = (fields[0], fields[1])
+            fixed = fields[2] != "0" and contains(target, fields[2])
+            fixed_by_intro[intro] = fixed_by_intro.get(intro, False) or fixed
     evidence = " ".join("%s->%s" % p for p in pairs)
-    if any(fixed != "0" and contains(target, fixed) for _, fixed in pairs):
-        return "fixed", evidence
-    if any(intro == "0" or contains(target, intro) for intro, _ in pairs):
+    still_open = any(not fixed and (version == "0" or contains(target, version))
+                     for (version, _), fixed in fixed_by_intro.items())
+    if any(fixed_by_intro.values()):
+        return ("PARTIAL" if still_open else "fixed"), evidence
+    if still_open:
         return "AFFECTED", evidence
     return "not-introduced", evidence

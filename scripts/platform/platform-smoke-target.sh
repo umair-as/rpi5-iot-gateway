@@ -92,6 +92,31 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "Kernel security modules"
+lsm=$(cat /sys/kernel/security/lsm 2>/dev/null)
+case ",$lsm," in
+    ,,)          say_skip "LSM order" "securityfs not readable" ;;
+    *,bpf,*selinux,*) say_fail "bpf before selinux ($lsm): breaks /proc/self/attr" ;;
+    *,selinux,*) say_pass "LSM order: $lsm" ;;
+    *)           say_fail "selinux not active ($lsm)" ;;
+esac
+
+# ---------------------------------------------------------------------------
+section "Packet filtering: nftables only"
+if [ -r /proc/config.gz ]; then
+    legacy=$(zcat /proc/config.gz | grep -E \
+        '^CONFIG_(NETFILTER_XTABLES_LEGACY|IP6?_NF_IPTABLES_LEGACY|BRIDGE_NF_EBTABLES_LEGACY|IPVLAN)=' | xargs)
+    if [ -z "$legacy" ]; then say_pass "no legacy x_tables engine in the kernel"
+    else say_fail "legacy x_tables or IPVLAN enabled: $legacy"; fi
+else
+    say_skip "kernel x_tables symbols" "/proc/config.gz absent (IKCONFIG off)"
+fi
+legacy=$(awk '$1 ~ /^(ip_tables|ip6_tables|arp_tables|ebtables|ip6?table_[a-z]+)$/ { print $1 }' \
+    /proc/modules 2>/dev/null | xargs)
+if [ -z "$legacy" ]; then say_pass "no legacy x_tables module loaded"
+else say_fail "legacy x_tables modules loaded: $legacy"; fi
+
+# ---------------------------------------------------------------------------
 section "Storage and memory"
 if [ "$(cat /sys/block/mmcblk0/device/type 2>/dev/null)" = "SD" ]; then
     say_pass "mmcblk0 is the SD card"
@@ -122,6 +147,31 @@ if [ -r /sys/class/thermal/thermal_zone0/temp ]; then
 else
     say_fail "thermal_zone0 missing"
 fi
+trips=$(for t in /sys/class/thermal/thermal_zone0/trip_point_*_type; do
+    [ "$(cat "$t" 2>/dev/null)" = active ] && cat "${t%_type}_temp"
+done | sort -n | tr '\n' ' ')
+if [ "$trips" = "50000 60000 67500 75000 " ]; then
+    say_pass "fan trips at 50/60/67.5/75 C"
+else
+    say_fail "fan trips are '${trips}', expected 50000 60000 67500 75000"
+fi
+fan=""
+for c in /sys/class/thermal/thermal_zone0/cdev[0-9]*; do
+    [ "$(cat "$c/type" 2>/dev/null)" = pwm-fan ] && fan=$c
+done
+if [ -n "$fan" ]; then
+    say_pass "pwm-fan cools the CPU zone (state $(cat "$fan/cur_state")/$(cat "$fan/max_state"))"
+else
+    say_fail "no pwm-fan cooling device bound to thermal_zone0"
+fi
+# pwm1_enable 1 stops the PWM at state 0, which runs the inverted fan at full
+# speed; 70-iotgw-fan.rules sets 2.
+mode=""
+for h in /sys/class/hwmon/hwmon*; do
+    [ "$(cat "$h/name" 2>/dev/null)" = pwmfan ] && mode=$(cat "$h/pwm1_enable" 2>/dev/null)
+done
+if [ "$mode" = 2 ]; then say_pass "pwm-fan can switch the fan off (pwm1_enable 2)"
+else say_fail "pwm-fan pwm1_enable is '${mode:-absent}', expected 2"; fi
 if [ -e /dev/watchdog0 ]; then say_pass "/dev/watchdog0 present"
 else say_fail "/dev/watchdog0 missing"; fi
 wd=$(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null)
@@ -199,6 +249,37 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "Persistent identity and logs"
+dups=$(awk '!/^[[:space:]]*(#|$)/ { print $2 }' /etc/fstab 2>/dev/null | sort | uniq -d | xargs)
+if [ -z "$dups" ]; then say_pass "/etc/fstab has no duplicate mount points"
+else say_fail "/etc/fstab mounts twice: $dups"; fi
+if [ "$degraded" -eq 1 ] || ! mountpoint -q /data; then
+    say_skip "machine-id and journal persistence" "/data not mounted"
+else
+    if [ ! -s /data/machine-id ]; then
+        say_fail "/data/machine-id missing: the id changes with every slot"
+    elif cmp -s /etc/machine-id /data/machine-id; then
+        say_pass "machine-id matches the copy on /data"
+    else
+        say_fail "/etc/machine-id differs from /data/machine-id"
+    fi
+    mid=$(cat /etc/machine-id 2>/dev/null)
+    boot=$(tr -d - < /proc/sys/kernel/random/boot_id)
+    # journald names its directory after the id it read at start: a journal
+    # written under another id is lost to journalctl.
+    if [ -f "/var/log/journal/${mid:-none}/system.journal" ]; then
+        say_pass "journal is stored under the live machine-id"
+    else
+        say_fail "no /var/log/journal/${mid:-?}/system.journal"
+    fi
+    if journalctl --list-boots --no-pager 2>/dev/null | grep -q "$boot"; then
+        say_pass "journal covers this boot"
+    else
+        say_fail "journalctl does not list this boot"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 section "SSH host keys"
 if systemctl is-active --quiet sshd.service; then say_pass "sshd.service active"
 else say_fail "sshd.service not active"; fi
@@ -209,7 +290,10 @@ if unit_present iotgw-sshd-keys.service \
 else
     say_fail "iotgw-sshd-keys.service did not succeed"
 fi
-for t in rsa ecdsa ed25519; do
+host_key_types="rsa ecdsa ed25519"
+# Images from OpenSSH 10.6 on also serve a post-quantum host key.
+ssh-keygen -? 2>&1 | grep -q mldsa44-ed25519 && host_key_types="$host_key_types mldsa44_ed25519"
+for t in $host_key_types; do
     k=/run/sshd-keys/ssh_host_${t}_key
     if [ ! -f "$k" ] || [ -L "$k" ]; then
         say_fail "$k missing"
