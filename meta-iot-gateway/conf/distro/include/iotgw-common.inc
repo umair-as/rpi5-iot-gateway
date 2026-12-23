@@ -469,14 +469,19 @@ IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS ?= "${IOTGW_ENABLE_TPM}"
 # - 0: default file-key flow (/etc/ota/device.key required)
 # - 1: TPM key-handle flow (keyless cert provisioning allowed; updater uses TPM key URI)
 IOTGW_ENABLE_OTA_TPM_MTLS ?= "0"
-IOTGW_OTA_TPM_KEY_URI ?= "handle:0x81000001"
-IOTGW_OTA_TPM_KEY_ENGINE ?= "tpm2tss"
+IOTGW_OTA_TPM_KEY_URI ?= "handle:0x81000010"
+IOTGW_OTA_TPM_KEY_ENGINE ?= "tpm2"
+# Certificate of the TPM key. Not /etc/ota/device.crt: that one pairs with
+# device.key, which RAUC needs to decrypt bundles.
+IOTGW_OTA_TPM_CERT ?= "/data/ota/certs/device-tpm.crt"
 IOTGW_OTA_OPENSSL_CONF ?= "/etc/ota/openssl-tpm2.cnf"
 # Effective TPM mTLS gate: auto-disable when TPM hardware/profile is disabled.
 IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') == '1' and (d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS') or '0') == '1') else '0'}"
 
 # RAUC streaming TLS key mode:
 # - file:   tls-key=/etc/ota/device.key (default)
+# - tpm:    tls-key=IOTGW_OTA_TPM_KEY_URI, tls-cert=IOTGW_OTA_TPM_CERT, the same
+#           persistent TPM key the updater uses (opt-in once it is provisioned)
 # - pkcs11: tls-key=<pkcs11:...> via configured PKCS#11 backend (opt-in once
 #           the device keys are provisioned)
 IOTGW_RAUC_STREAMING_KEY_MODE ?= "file"
@@ -509,7 +514,9 @@ IOTGW_RAUC_PKCS11_MODULE ?= "${@d.getVar('IOTGW_RAUC_PKCS11_MODULE_%s' % ((d.get
 # Provider package(s) for the active PKCS#11 backend profile.
 IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES ?= "${@d.getVar('IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES_%s' % ((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').upper())) or ''}"
 # Effective key mode: auto-disable TPM2 PKCS#11 path when TPM profile is off.
-IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "${@'file' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') or 'file') != 'pkcs11' or (((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').lower() == 'tpm2') and (d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') != '1')) else 'pkcs11'}"
+# "tpm" is never downgraded: rauc-conf-iotgw fails the build instead when its
+# prerequisites are missing.
+IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "${@'tpm' if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm' else 'file' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') or 'file') != 'pkcs11' or (((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').lower() == 'tpm2') and (d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') != '1')) else 'pkcs11'}"
 # Internal helper gate used by OTA/RAUC recipes for TPM-only behavior.
 IOTGW_RAUC_PKCS11_USES_TPM2 ?= "${@'1' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') or 'file') == 'pkcs11' and (d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').lower() == 'tpm2' and (d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') == '1') else '0'}"
 
@@ -533,7 +540,7 @@ IOTGW_RAUC_PKCS11_USES_TPM2 ?= "${@'1' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_M
 # IOTGW_ENABLE_OTA_TPM_MTLS, IOTGW_RAUC_STREAMING_KEY_MODE,
 # IOTGW_RAUC_PKCS11_BACKEND) at distro / local.conf / kas-overlay level, not
 # in a bbappend.
-IOTGW_NEED_TPM_POLICY ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE') or '0') == '1' or (d.getVar('IOTGW_RAUC_PKCS11_USES_TPM2') or '0') == '1') else '0'}"
+IOTGW_NEED_TPM_POLICY ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE') or '0') == '1' or (d.getVar('IOTGW_RAUC_PKCS11_USES_TPM2') or '0') == '1' or d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm') else '0'}"
 
 # Cross-recipe supplementary group membership applied at rootfs-postprocess.
 # See meta-iot-gateway/classes/iotgw-rootfs.bbclass for the mechanism. The

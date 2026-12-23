@@ -7,8 +7,10 @@ RDEPENDS:${PN} += "u-boot-fw-utils u-boot-env"
 SRC_URI:append = " \
     file://99-iotgw-rauc-slots.rules \
     file://rauc-tpm2-pkcs11-store.service.conf \
+    file://rauc-tpm2-tcti.service.conf \
     file://de.pengutronix.rauc-iotgw.conf \
     file://rauc-hardening.service.conf \
+    file://0001-nbd-load-TPM-2.0-handle-keys-through-the-provider.patch \
 "
 
 IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "file"
@@ -50,6 +52,10 @@ do_install:append() {
         chmod 0644 ${D}${sysconfdir}/systemd/system/rauc.service.d/10-tpm2-pkcs11-store.conf
     fi
 
+    if [ "${IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE}" = "tpm" ]; then
+        install -m 0644 ${UNPACKDIR}/rauc-tpm2-tcti.service.conf \
+            ${D}${sysconfdir}/systemd/system/rauc.service.d/10-tpm2-tcti.conf
+    fi
 }
 
 FILES:${PN}:append = " ${sysconfdir}/udev/rules.d/99-iotgw-rauc-slots.rules"
@@ -58,6 +64,8 @@ FILES:${PN}-service:append = " ${sysconfdir}/dbus-1/system.d/de.pengutronix.rauc
                              "
 FILES:${PN}-service:append = "${@bb.utils.contains('IOTGW_RAUC_PKCS11_USES_TPM2', '1', ' ${sysconfdir}/systemd/system/rauc.service.d/10-tpm2-pkcs11-store.conf', '', d)}"
 RDEPENDS:${PN}-service:append = "${@bb.utils.contains('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE', 'pkcs11', ' openssl-engines libp11', '', d)}"
+FILES:${PN}-service:append = "${@bb.utils.contains('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE', 'tpm', ' ${sysconfdir}/systemd/system/rauc.service.d/10-tpm2-tcti.conf', '', d)}"
+RDEPENDS:${PN}-service:append = "${@bb.utils.contains('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE', 'tpm', ' tpm2-openssl', '', d)}"
 
 # Keep RAUC available for D-Bus activation, but don't start it by default
 SYSTEMD_AUTO_ENABLE:${PN}-service = "disable"

@@ -29,12 +29,14 @@ S = "${UNPACKDIR}"
 IOTGW_OTA_SERVER_URL ?= "https://updates.example.com:8443"
 IOTGW_OTA_MANIFEST_PATH ?= "/api/v1/manifest.json"
 IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE ?= "0"
-IOTGW_OTA_TPM_KEY_URI ?= "handle:0x81000001"
-IOTGW_OTA_TPM_KEY_ENGINE ?= "tpm2tss"
+IOTGW_OTA_TPM_KEY_URI ?= "handle:0x81000010"
+IOTGW_OTA_TPM_KEY_ENGINE ?= "tpm2"
+IOTGW_OTA_TPM_CERT ?= "/data/ota/certs/device-tpm.crt"
 IOTGW_OTA_OPENSSL_CONF ?= "/etc/ota/openssl-tpm2.cnf"
 
 IOTGW_OTA_DEVICE_KEY_URI = "${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', d.getVar('IOTGW_OTA_TPM_KEY_URI') or '', '', d)}"
-IOTGW_OTA_DEVICE_KEY_ENGINE = "${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', d.getVar('IOTGW_OTA_TPM_KEY_ENGINE') or 'tpm2tss', 'tpm2tss', d)}"
+IOTGW_OTA_DEVICE_KEY_ENGINE = "${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', d.getVar('IOTGW_OTA_TPM_KEY_ENGINE') or 'tpm2', 'tpm2', d)}"
+IOTGW_OTA_DEVICE_CERT = "${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', d.getVar('IOTGW_OTA_TPM_CERT'), '/etc/ota/device.crt', d)}"
 IOTGW_OTA_OPENSSL_CONF_VALUE = "${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', d.getVar('IOTGW_OTA_OPENSSL_CONF') or '', '', d)}"
 
 # -----------------------------------------------------------------------------
@@ -54,6 +56,7 @@ do_install() {
     install -d ${D}${sysconfdir}/ota
     sed -e "s|@IOTGW_OTA_SERVER_URL@|${IOTGW_OTA_SERVER_URL}|g" \
         -e "s|@IOTGW_OTA_MANIFEST_PATH@|${IOTGW_OTA_MANIFEST_PATH}|g" \
+        -e "s|@IOTGW_OTA_DEVICE_CERT@|${IOTGW_OTA_DEVICE_CERT}|g" \
         -e "s|@IOTGW_OTA_DEVICE_KEY_URI@|${IOTGW_OTA_DEVICE_KEY_URI}|g" \
         -e "s|@IOTGW_OTA_DEVICE_KEY_ENGINE@|${IOTGW_OTA_DEVICE_KEY_ENGINE}|g" \
         -e "s|@IOTGW_OTA_OPENSSL_CONF@|${IOTGW_OTA_OPENSSL_CONF_VALUE}|g" \
@@ -106,5 +109,5 @@ RDEPENDS:${PN} = " \
     systemd \
     ca-certificates \
     iotgw-ota-user \
-    ${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', 'tpm2-tss-engine tpm2-openssl', '', d)} \
+    ${@bb.utils.contains('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE', '1', 'tpm2-tools tpm2-openssl', '', d)} \
 "

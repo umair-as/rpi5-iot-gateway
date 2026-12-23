@@ -166,7 +166,7 @@ load_config() {
         DEVICE_CERT=$(jq -r '.device_cert // "/etc/ota/device.crt"' "$CONFIG_FILE")
         DEVICE_KEY=$(jq -r '.device_key // "/etc/ota/device.key"' "$CONFIG_FILE")
         DEVICE_KEY_URI=$(jq -r '.device_key_uri // empty' "$CONFIG_FILE")
-        DEVICE_KEY_ENGINE=$(jq -r '.device_key_engine // "tpm2tss"' "$CONFIG_FILE")
+        DEVICE_KEY_ENGINE=$(jq -r '.device_key_engine // "tpm2"' "$CONFIG_FILE")
         CA_CERT=$(jq -r '.ca_cert // "/etc/ota/ca.crt"' "$CONFIG_FILE")
         OPENSSL_CONF_PATH=$(jq -r '.openssl_conf // empty' "$CONFIG_FILE")
         CONNECT_TIMEOUT=$(jq -r '.connect_timeout // 30' "$CONFIG_FILE")
@@ -186,7 +186,7 @@ load_config() {
     RETRY_BASE_SEC=${RETRY_BASE_SEC:-2}
     RETRY_MAX_SEC=${RETRY_MAX_SEC:-60}
     DEVICE_KEY_URI=${DEVICE_KEY_URI:-}
-    DEVICE_KEY_ENGINE=${DEVICE_KEY_ENGINE:-tpm2tss}
+    DEVICE_KEY_ENGINE=${DEVICE_KEY_ENGINE:-tpm2}
     OPENSSL_CONF_PATH=${OPENSSL_CONF_PATH:-}
     # Unset means the default private CA; an explicit empty value is kept.
     CA_CERT=${CA_CERT-/etc/ota/ca.crt}
@@ -265,7 +265,7 @@ fetch_manifest_once() {
 
     # Add mTLS options if cert/key are configured.
     # key selection precedence:
-    #   1. device_key_uri (explicit OpenSSL key URI, e.g. handle:0x81000001)
+    #   1. device_key_uri (explicit OpenSSL key URI, e.g. handle:0x81000010)
     #   2. device_key if it points to a file
     #   3. device_key if it looks like a URI scheme
     if [[ -f "${DEVICE_CERT:-}" ]]; then
@@ -278,16 +278,17 @@ fetch_manifest_once() {
         fi
 
         if [[ -n "${key_arg}" ]]; then
-            if [[ "${key_arg}" =~ ^handle:(0x[0-9A-Fa-f]+)$ ]]; then
-                key_for_curl="${BASH_REMATCH[1]}"
+            if [[ "${key_arg}" =~ ^(handle:)?(0x[0-9A-Fa-f]+)$ ]]; then
+                key_for_curl="${BASH_REMATCH[2]}"
                 validate_engine_key_matches_cert "${DEVICE_CERT}" "${key_for_curl}" || return $?
-                curl_opts+=(--engine "${DEVICE_KEY_ENGINE}" --key-type ENG --key "${key_for_curl}")
-                key_mode="engine"
-            elif [[ "${key_arg}" =~ ^0x[0-9A-Fa-f]+$ ]]; then
-                key_for_curl="${key_arg}"
-                validate_engine_key_matches_cert "${DEVICE_CERT}" "${key_for_curl}" || return $?
-                curl_opts+=(--engine "${DEVICE_KEY_ENGINE}" --key-type ENG --key "${key_for_curl}")
-                key_mode="engine"
+                if [[ "${DEVICE_KEY_ENGINE}" == "tpm2" ]]; then
+                    # OpenSSL 3 provider. curl takes its name through --engine,
+                    # and the provider wants the handle: prefix.
+                    curl_opts+=(--engine tpm2 --key-type PROV --key "handle:${key_for_curl}")
+                else
+                    curl_opts+=(--engine "${DEVICE_KEY_ENGINE}" --key-type ENG --key "${key_for_curl}")
+                fi
+                key_mode="tpm"
             else
                 key_for_curl="${key_arg}"
                 curl_opts+=(--key "${key_for_curl}")
@@ -296,8 +297,8 @@ fetch_manifest_once() {
 
             curl_opts+=(--cert "$DEVICE_CERT")
             log_info "Using device certificate: $DEVICE_CERT"
-            if [[ "${key_mode}" == "engine" ]]; then
-                log_info "Using TPM key via engine: ${DEVICE_KEY_ENGINE} key=${key_for_curl}"
+            if [[ "${key_mode}" == "tpm" ]]; then
+                log_info "Using TPM key via ${DEVICE_KEY_ENGINE}: key=${key_for_curl}"
             fi
         else
             log_warn "Device certificate is present but no usable private key/URI configured"

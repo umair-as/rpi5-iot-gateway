@@ -254,8 +254,10 @@ _preflight_url() {
         key_is_uri=1
         if [[ "${TLS_KEY}" =~ ^handle:(0x[0-9A-Fa-f]+)$ ]]; then
             key_is_handle=1
-            key_for_curl="${BASH_REMATCH[1]}"
-            key_opts=(--engine tpm2tss --key-type ENG --key "${key_for_curl}")
+            key_for_curl="${TLS_KEY}"
+            # OpenSSL 3 provider; curl takes its name through --engine.
+            export TPM2OPENSSL_TCTI="${TPM2OPENSSL_TCTI:-device:/dev/tpmrm0}"
+            key_opts=(--engine tpm2 --key-type PROV --key "${key_for_curl}")
         elif [[ "${TLS_KEY}" == pkcs11:* ]]; then
             key_is_pkcs11=1
         else
@@ -273,7 +275,7 @@ _preflight_url() {
     _spin_start "${label}"
     _log "preflight connect starting host=${URL_HOST} port=${URL_PORT}"
     [ "${key_is_uri}" -eq 1 ] && _log "preflight using key URI from system.conf"
-    [ "${key_is_handle}" -eq 1 ] && _log "preflight using tpm2tss engine key=${key_for_curl}"
+    [ "${key_is_handle}" -eq 1 ] && _log "preflight using tpm2 provider key=${key_for_curl}"
     if [ "${key_is_pkcs11}" -eq 1 ]; then
         _log "preflight skipped for pkcs11 tls-key URI; RAUC handles PKCS#11 path during install"
         _check_ok "${label}"

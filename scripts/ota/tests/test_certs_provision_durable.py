@@ -83,3 +83,21 @@ def test_pin_backup_is_stable_and_has_no_newline(certs):
     inode = pin.stat().st_ino
     assert run(certs, "backup_certs_to_data").returncode == 0
     assert pin.stat().st_ino == inode
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_tpm_certificate_is_relabelled(certs, present):
+    """RAUC may read the certificate only with its own SELinux type."""
+    fake = certs / "bin"
+    fake.mkdir()
+    (fake / "restorecon").write_text(f'#!/bin/sh\necho "$@" >> {certs}/calls\nexit 1\n')
+    (fake / "restorecon").chmod(0o755)
+    cert = certs / "data/device-tpm.crt"
+    if present:
+        cert.write_text("cert\n")
+    # A failing restorecon must not stop provisioning (the script runs with -e).
+    assert run(certs, "label_tpm_cert; echo alive", fake).stdout.endswith("alive\n")
+    calls = certs / "calls"
+    assert (calls.read_text() if calls.exists() else "") == (
+        f"{cert}\n" if present else ""
+    )

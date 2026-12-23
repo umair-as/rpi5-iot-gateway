@@ -44,6 +44,13 @@ SRC_URI += "${@' \
     file://policy/iotgw_bpf_dev.if \
     file://policy/iotgw_bpf_dev.fc' if d.getVar('IOTGW_BPF_DEV_POLICY') == '1' else ''}"
 
+# TPM access for rauc_t: only in builds whose streaming key is in the TPM.
+IOTGW_RAUC_TPM_POLICY = "${@'1' if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm' else '0'}"
+SRC_URI += "${@' \
+    file://policy/iotgw_rauc_tpm.te \
+    file://policy/iotgw_rauc_tpm.if \
+    file://policy/iotgw_rauc_tpm.fc' if d.getVar('IOTGW_RAUC_TPM_POLICY') == '1' else ''}"
+
 # Three explicit installs: BitBake's shell parser rejects `for ext in te if fc`
 # (`if` is a reserved word to it even as a loop item).
 do_compile:prepend() {
@@ -55,6 +62,11 @@ do_compile:prepend() {
         install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.te ${S}/policy/modules/services/iotgw_bpf_dev.te
         install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.if ${S}/policy/modules/services/iotgw_bpf_dev.if
         install -m 0644 ${UNPACKDIR}/policy/iotgw_bpf_dev.fc ${S}/policy/modules/services/iotgw_bpf_dev.fc
+    fi
+    if [ "${IOTGW_RAUC_TPM_POLICY}" = "1" ]; then
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_rauc_tpm.te ${S}/policy/modules/services/iotgw_rauc_tpm.te
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_rauc_tpm.if ${S}/policy/modules/services/iotgw_rauc_tpm.if
+        install -m 0644 ${UNPACKDIR}/policy/iotgw_rauc_tpm.fc ${S}/policy/modules/services/iotgw_rauc_tpm.fc
     fi
 }
 
@@ -70,6 +82,9 @@ do_compile:append() {
     fi
     if [ "${IOTGW_BPF_DEV_POLICY}" = "1" ] && ! grep -q '^iotgw_bpf_dev = module' ${S}/policy/modules.conf; then
         bbfatal "iotgw_bpf_dev policy module is not enabled in ${S}/policy/modules.conf"
+    fi
+    if [ "${IOTGW_RAUC_TPM_POLICY}" = "1" ] && ! grep -q '^iotgw_rauc_tpm = module' ${S}/policy/modules.conf; then
+        bbfatal "iotgw_rauc_tpm policy module is not enabled in ${S}/policy/modules.conf"
     fi
 }
 

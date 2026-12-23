@@ -1,0 +1,21 @@
+policy_module(iotgw_rauc_tpm)
+
+########################################
+#
+# RAUC streaming with a TPM key. Built only with
+# IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"; every other policy keeps rauc_t away
+# from the TPM.
+#
+# The download helper signs the TLS login through /dev/tpmrm0 and reads the
+# certificate of that key. The rauc unit runs with NoNewPrivileges, so the
+# helper cannot have a domain of its own: the rules cover all of rauc_t.
+#
+
+gen_require(`
+	type rauc_t, iotgw_ota_cert_t;
+')
+
+dev_rw_tpm(rauc_t)
+
+files_search_var_lib(rauc_t)
+allow rauc_t iotgw_ota_cert_t:file read_file_perms;

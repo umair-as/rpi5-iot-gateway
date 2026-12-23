@@ -261,6 +261,15 @@ EOF
     sync "${STATE_FILE}.new" && mv -f "${STATE_FILE}.new" "$STATE_FILE"
 }
 
+# The operator puts the TPM key's certificate here by hand. A file moved in from
+# elsewhere keeps its old SELinux type, which RAUC may not read.
+label_tpm_cert() {
+    local cert="$DATA_SRC/device-tpm.crt"
+    if [[ -f "$cert" ]] && command -v restorecon >/dev/null 2>&1; then
+        restorecon "$cert" || log_warn "Could not label $cert"
+    fi
+}
+
 # Copy certs from source directory
 copy_certs() {
     local src="$1"
@@ -330,6 +339,7 @@ main() {
 
     # Normalize ownership/modes first, especially for baked-in certs.
     ensure_cert_permissions
+    label_tpm_cert
     if [[ "$REQUIRE_PKCS11_PIN" == "1" ]] && [[ -f "$PKCS11_PIN_FILE" ]]; then
         if ! normalize_pkcs11_pin_file "$PKCS11_PIN_FILE"; then
             log_error "Invalid PKCS#11 PIN content in ${PKCS11_PIN_FILE}"
