@@ -134,8 +134,8 @@ IOTGW_FIT_SOFTHSM_KEYNAME   ?= "iotgw-fit-softhsm-dev"
 #   surface_reduce  disable unused U-Boot commands
 #   fit_enforce     require signed FIT, drop legacy image format (mandatory)
 #   watchdog        BCM2712 wdt (watchdog@7d200000): armed across the U-Boot
-#                   RAUC/FIT boot path and the exhausted-slot halt, stopped
-#                   before bootm
+#                   RAUC/FIT boot path and handed to the kernel running;
+#                   stopped only before the exhausted-slot halt
 #
 # prod adds appliance_lockdown through kas/uboot-prod-hardening.yml (a global
 # :append, composed by the prod make targets); the prod hygiene gate fails the
@@ -423,8 +423,9 @@ IOTGW_ENABLE_PANIC_ON_OOPS ?= "1"
 # BCM2712 hardware watchdog (default on). Mainline 6.18.37 carries BCM2712 PM
 # support and exposes /dev/watchdog0 on RPi5 unconditionally, so this flag no
 # longer gates a kernel patch — it is retained as the intent/dependency toggle
-# for the systemd PID1 ping below. Independent of that ping, an unopened
-# /dev/watchdog0 does not reboot.
+# for the systemd PID1 ping below. U-Boot hands the watchdog over running; the
+# kernel feeds it until PID1 opens it, for at most CONFIG_WATCHDOG_OPEN_TIMEOUT
+# seconds (panic-recovery.cfg).
 IOTGW_ENABLE_HW_WATCHDOG ?= "1"
 
 # systemd hardware watchdog integration (enabled by default).
@@ -434,15 +435,11 @@ IOTGW_ENABLE_HW_WATCHDOG ?= "1"
 # exist. Ships the vendor drop-in via recipes-support/iotgw-systemd-watchdog
 # (packaged only when this is "1").
 #
-# RUNTIME must stay <= the BCM2712 HW max heartbeat (bcm2835_wdt
-# max_hw_heartbeat_ms ~= 16s). At <=16s systemd programs the hardware timeout
-# directly and pings at RUNTIME/2 (7.5s here) — validated stable on-target.
-# ABOVE 16s (e.g. 20s/30s) the kernel must *bridge* the software
-# timeout past the HW max via the watchdog-core worker; the worker->PID1
-# fd-open handoff is racy on BCM2712 and resets the board erratically
-# (reproduced at 20s: reset in ~7-40s; 15s soaks clean). So keep RUNTIME <=15s.
-# SHUTDOWN is only the shutdown-hang guard and is not on the runtime feed path,
-# so >16s there is fine.
+# The BCM2712 hardware counts at most ~16s. RUNTIME at or below that is
+# programmed directly and pinged at RUNTIME/2 (7.5s here), validated stable
+# on-target. For longer values the kernel feeds the hardware every 8s until the
+# requested timeout expires; that needs kernel patch 0017, because mainline
+# bcm2835_wdt programs the value modulo 16s (20s became 4s and reset the board).
 IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG ?= "1"
 IOTGW_SYSTEMD_RUNTIME_WATCHDOG_SEC ?= "15s"
 IOTGW_SYSTEMD_SHUTDOWN_WATCHDOG_SEC ?= "30s"

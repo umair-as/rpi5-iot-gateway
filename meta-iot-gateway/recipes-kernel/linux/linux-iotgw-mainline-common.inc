@@ -95,7 +95,18 @@ SRC_URI:append = " \
 SRC_URI:append = " \
     file://0016-drm-display-hdmi-warn-once-when-the-sink-reports-no-RGB.patch \
 "
-# BCM2712 hardware watchdog needs no kernel patch: mainline carries BCM2712 PM
+# The hardware watchdog counts at most 16 s. Mainline writes longer timeouts
+# into the register modulo 16 s (20 s becomes 4 s), which resets the board
+# between two of the kernel's 8 s feeds. Clamp to the maximum instead.
+SRC_URI:append = " \
+    file://0017-watchdog-bcm2835-Clamp-timeouts-to-the-h-w-max.patch \
+"
+# A failed read from a PCIe device reaches the CPU as a fatal SError on
+# BCM2712. Have the host bridge return all ones instead, as other platforms do.
+SRC_URI:append = " \
+    file://0018-PCI-brcmstb-set-BCM7712-2712-specific-AXI-bridge-han.patch \
+"
+# BCM2712 hardware watchdog needs no enabling patch: mainline carries BCM2712 PM
 # support. bcm2835-pm matches the "brcm,bcm2712-pm" compatible (upstream
 # 30ed024fb076) and bcm2712.dtsi ships the watchdog@7d200000 node with the
 # "brcm,bcm2835-pm-wdt" fallback and full 0x604 reg range; the MFD registers the

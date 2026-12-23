@@ -98,3 +98,46 @@ def test_comments_and_blank_lines_are_ignored(tmp_path):
 def test_trailing_whitespace_in_fragment_is_ignored(tmp_path, trailing):
     r = run_gate(tmp_path, "CONFIG_A=y\n", {"f.cfg": f"CONFIG_A=y{trailing}\n"})
     assert r.returncode == 0, r.stdout
+
+
+FRAGMENTS = REPO / "meta-iot-gateway/recipes-kernel/linux/files/fragments"
+
+
+def lsm_order_error(value):
+    # The bpf LSM registers every hook. Ahead of selinux it answers reads and
+    # writes of /proc/self/attr/* with -EINVAL, and an enforcing systemd stops.
+    # A list without selinux boots with no mandatory access control at all.
+    names = value.split(",")
+    if "selinux" not in names:
+        return "selinux is missing"
+    if names[-1] != "bpf":
+        return "bpf is not last"
+    if len(set(names)) != len(names):
+        return "duplicate entry"
+    return None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "lockdown,yama,landlock,bpf,selinux",
+        "bpf,selinux",
+        "lockdown,yama,landlock,bpf",
+        "lockdown,yama,landlock,selinux",
+        "bpf,selinux,bpf",
+        "",
+    ],
+)
+def test_lsm_order_check_rejects(value):
+    assert lsm_order_error(value)
+
+
+def test_selinux_is_listed_and_bpf_is_the_last_lsm():
+    lists = {
+        f.name: value
+        for f in sorted(FRAGMENTS.glob("*.cfg"))
+        for value in re.findall(r'^CONFIG_LSM="([^"]*)"', f.read_text(), re.M)
+    }
+    assert lists, "no fragment sets CONFIG_LSM"
+    wrong = {name: error for name, v in lists.items() if (error := lsm_order_error(v))}
+    assert not wrong
