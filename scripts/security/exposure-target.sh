@@ -125,7 +125,8 @@ section "sshd listen scope"
 # The config sshd runs with: SSHD_OPTS in /etc/default/ssh (read-only rootfs
 # sets -f /etc/ssh/sshd_config_readonly), quotes stripped.
 sshd_cfg=$(sed -n 's/.*-f[[:space:]]*\([^ ]*\).*/\1/p' /etc/default/ssh 2>/dev/null | head -n1 | tr -d "'\"")
-sshd_eff=$(sshd -T ${sshd_cfg:+-f "$sshd_cfg"} 2>/dev/null)
+# OpenSSH 10.4 and later print the keywords in mixed case.
+sshd_eff=$(sshd -T ${sshd_cfg:+-f "$sshd_cfg"} 2>/dev/null | awk '{ $1 = tolower($1); print }')
 if [ -z "$sshd_eff" ]; then
     say_skip "sshd listen config" "sshd -T unavailable (not root, or sshd missing)"
 else

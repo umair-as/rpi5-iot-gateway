@@ -15,18 +15,33 @@ S = "${UNPACKDIR}"
 # (DNF install) never fails on missing package.
 ALLOW_EMPTY:${PN} = "1"
 
+# The key files live outside the layer: without this a changed key would not
+# rebuild the package.
+do_install[file-checksums] += "${@' '.join('%s:%s' % (f, os.path.exists(f)) for f in \
+    (d.getVar('IOTGW_DEV_ROOT_AUTH_KEYS_FILE'), d.getVar('IOTGW_DEV_DEVEL_AUTH_KEYS_FILE')) if f)}"
+
+# A path that is set but unusable must stop the build: SSH is key-only, so the
+# image would come up without any way in over the network.
+install_auth_keys() {
+    [ -f "$1" ] || bbfatal "$3 names a file that does not exist: $1"
+    grep -qE '(^|[[:space:]])(ssh-|ecdsa-|sk-)[^[:space:]]+[[:space:]]+AAAA' "$1" || \
+        bbfatal "$3 holds no public key: $1"
+    install -d -m 0700 "$2"
+    install -m 0600 "$1" "$2/authorized_keys"
+}
+
 do_install() {
-    # Root keys (optional)
-    if [ -n "${IOTGW_DEV_ROOT_AUTH_KEYS_FILE}" ] && [ -f "${IOTGW_DEV_ROOT_AUTH_KEYS_FILE}" ]; then
-        install -d -m 0700 ${D}/root/.ssh
-        install -m 0600 "${IOTGW_DEV_ROOT_AUTH_KEYS_FILE}" ${D}/root/.ssh/authorized_keys
+    if [ -n "${IOTGW_DEV_ROOT_AUTH_KEYS_FILE}" ]; then
+        install_auth_keys "${IOTGW_DEV_ROOT_AUTH_KEYS_FILE}" ${D}/root/.ssh IOTGW_DEV_ROOT_AUTH_KEYS_FILE
+    else
+        bbwarn "IOTGW_DEV_ROOT_AUTH_KEYS_FILE is not set: no SSH login as root on this image"
     fi
 
-    # Devel keys (optional)
-    if [ -n "${IOTGW_DEV_DEVEL_AUTH_KEYS_FILE}" ] && [ -f "${IOTGW_DEV_DEVEL_AUTH_KEYS_FILE}" ]; then
-        install -d -m 0700 ${D}/home/devel/.ssh
-        install -m 0600 "${IOTGW_DEV_DEVEL_AUTH_KEYS_FILE}" ${D}/home/devel/.ssh/authorized_keys
-        # Ownership of /home/devel is normalized in iotgw-rauc-image.bbclass
+    # Ownership of /home/devel is normalized in iotgw-rauc-image.bbclass
+    if [ -n "${IOTGW_DEV_DEVEL_AUTH_KEYS_FILE}" ]; then
+        install_auth_keys "${IOTGW_DEV_DEVEL_AUTH_KEYS_FILE}" ${D}/home/devel/.ssh IOTGW_DEV_DEVEL_AUTH_KEYS_FILE
+    else
+        bbwarn "IOTGW_DEV_DEVEL_AUTH_KEYS_FILE is not set: no SSH login as devel on this image"
     fi
 }
 

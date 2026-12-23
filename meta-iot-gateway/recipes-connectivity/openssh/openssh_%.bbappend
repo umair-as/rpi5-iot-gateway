@@ -34,6 +34,7 @@ do_install:append() {
             echo "HostKey /run/sshd-keys/ssh_host_rsa_key"
             echo "HostKey /run/sshd-keys/ssh_host_ecdsa_key"
             echo "HostKey /run/sshd-keys/ssh_host_ed25519_key"
+            echo "HostKey /run/sshd-keys/ssh_host_mldsa44_ed25519_key"
         } >> ${D}${sysconfdir}/ssh/sshd_config_readonly
     fi
     install -d ${D}${libexecdir}/iotgw ${D}${systemd_system_unitdir}
