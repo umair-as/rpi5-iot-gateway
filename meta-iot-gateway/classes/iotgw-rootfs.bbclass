@@ -118,6 +118,9 @@ iotgw_rootfs_prod_hygiene() {
     if grep -qE '^[^#]*dport[[:space:]]+80[[:space:]]' ${IMAGE_ROOTFS}${sysconfdir}/nftables.conf 2>/dev/null; then
         bbfatal "prod hygiene: firewall admits tcp/80 (OTBR web UI rule) in a prod image"
     fi
+    if grep -qsE '^[[:space:]]*(psk|sae_password|password)=' ${IMAGE_ROOTFS}${sysconfdir}/wpa_supplicant/*.conf; then
+        bbfatal "prod hygiene: Wi-Fi key in a prod image (kas/uboot-prod-hardening.yml not in the composition?)"
+    fi
     # Kernel and U-Boot are one recipe per composition and read these two
     # variables from the global datastore, the same values this image sees.
     # The dev fragments and the lockdown token are decided by the kas
