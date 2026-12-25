@@ -34,3 +34,9 @@ local_conf_header:
     IOTGW_KERNEL_FEATURES:remove = "igw_observability_dev igw_crash_debug_dev igw_btf_core_dev"
     # Prod cannot be switched to permissive at runtime.
     IOTGW_KERNEL_FEATURES:append = " igw_selinux_locked"
+    # No Wi-Fi network in prod: a key in the image is the same on every device
+    # and readable in every bundle. :forcevariable, because kas/local.yml's
+    # "wifi" block sorts after this one and would win over a plain "=".
+    IOTGW_WIFI_NETWORKS:forcevariable = ""
+    IOTGW_WIFI_SSID:forcevariable = ""
+    IOTGW_WIFI_PSK:forcevariable = ""
