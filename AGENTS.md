@@ -118,6 +118,8 @@ scripts/                     # host-side tooling (release, OTA bench, signing, T
 .claude/
   rules/yocto-patterns.md    # parser limits, pin moves, fragments, identity/rootfs patterns
   rules/recipe-conventions.md # read before authoring a recipe or shipping a patch
+  rules/docs-style.md        # writing docs/ and README.md
+  rules/comment-style.md     # comments in recipes, kas files and scripts
   rules/cross-compilation.md # aarch64-poky-linux SDK notes — read before app cross-builds
   skills/devtool-workflow/   # devtool modify→finish cycle, patch export + verification
   skills/yocto-worktree/     # isolated-worktree workflow for parallel/build-heavy agents
@@ -299,6 +301,8 @@ See [CVE maintenance policy](docs/CVE_APPLICABILITY.md#maintenance-policy).
 | Task | Read |
 |---|---|
 | Authoring recipes / shipping patches | `.claude/rules/recipe-conventions.md` |
+| Writing docs or the README | `.claude/rules/docs-style.md` |
+| Comments in recipes, kas files and scripts | `.claude/rules/comment-style.md` |
 | Parser limits, pin moves, OE_FRAGMENTS, identity/rootfs patterns | `.claude/rules/yocto-patterns.md` |
 | Cross-compiling apps outside bitbake | `.claude/rules/cross-compilation.md` |
 | FIT boot signing, HSM/YubiKey/SoftHSM | `docs/FIT_BOOT_SIGNING.md` |
