@@ -229,7 +229,8 @@ main() {
     install -d -m 0750 "$CERT_DIR"
     chown root:ota "$CERT_DIR" 2>/dev/null || true
 
-    if ! getent group ota >/dev/null 2>&1; then
+    # Not getent: glibc ships it in a package the images do not install.
+    if ! grep -q '^ota:' /etc/group; then
         log_error "Required group 'ota' is missing"
         exit 1
     fi

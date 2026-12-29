@@ -140,11 +140,12 @@ $(KAS_WORK_DIR):
 base: ## base image (DX-M1 stack)
 dev: ## development image (DX-M1 stack)
 desktop: ## desktop lab image, NOT hardened: Weston + DX-M1 on-screen demo
+# prod also builds the bootfiles archive, which `make sign-slot-fits-yk` reads.
 prod: ## production image (U-Boot hardening + release FIT trust; no DX-M1 yet)
 $(IMAGES): | $(KAS_WORK_DIR)
 	$(call check_selectors,$@)
 	$(call check_stack,$@)
-	$(call iotgw_bitbake,$(call mod_scripts_reset,$@)bitbake iot-gw-image-$@,$(call stack,$@))
+	$(call iotgw_bitbake,$(call mod_scripts_reset,$@)bitbake iot-gw-image-$@$(if $(filter prod,$@), rpi-bootfiles-archive-fit),$(call stack,$@))
 
 ## Bundles
 # Full-FIT only: the bundle carries the rootfs and both signed slot FITs. A

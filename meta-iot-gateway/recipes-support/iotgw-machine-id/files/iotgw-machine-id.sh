@@ -55,6 +55,12 @@ else
     log "using existing persisted machine-id"
 fi
 
+# A fresh /data has no SELinux labels, and journald may not read an unlabelled
+# machine-id. It starts before iotgw-selinux-relabel, so label the file here.
+if mountpoint -q /sys/fs/selinux; then
+    restorecon -F "${PERSIST_PATH}" || log "WARN: could not label ${PERSIST_PATH}"
+fi
+
 if [ "$(findmnt -n -o SOURCE "${ETC_PATH}" 2>/dev/null || true)" != "${PERSIST_PATH}" ]; then
     mount --bind "${PERSIST_PATH}" "${ETC_PATH}"
     mount -o remount,bind,ro "${ETC_PATH}" || true

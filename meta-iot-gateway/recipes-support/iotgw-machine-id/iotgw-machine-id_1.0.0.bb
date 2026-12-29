@@ -40,4 +40,4 @@ FILES:${PN} += " \
     ${sysconfdir}/systemd/system/systemd-machine-id-commit.service \
 "
 
-RDEPENDS:${PN} += "bash util-linux systemd"
+RDEPENDS:${PN} += "bash util-linux systemd policycoreutils-setfiles"
