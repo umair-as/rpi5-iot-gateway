@@ -95,15 +95,10 @@ local_conf_header:
     # this directory. Setting it here is what makes a fresh clone able to build
     # a bundle at all.
     #
-    # scripts/ota/ota-certs-sync.sh does NOT read this variable -- it has its
-    # own --ca-dir (default $HOME/rauc-keys/ota-dev-ca). If you point
-    # RAUC_OTA_CA_DIR anywhere else, pass the SAME directory when provisioning:
-    #
-    #   scripts/ota/ota-certs-sync.sh --ca-dir <the RAUC_OTA_CA_DIR value>
-    #
-    # Otherwise the build encrypts to the certificate in one directory while the
-    # device is provisioned with the keypair from another, and the target cannot
-    # decrypt what it is sent.
+    # Provision the device with the key pair from this SAME directory
+    # (docs/OTA_UPDATE.md, "First Boot After Fresh Flash"). Otherwise the build
+    # encrypts to one certificate while the device holds the key of another, and
+    # the target cannot decrypt what it is sent.
     RAUC_OTA_CA_DIR = "${IOTGW_RAUC_KEY_DIR}/ota-dev-ca"
 
   fit_signing: |

@@ -15,7 +15,6 @@
 #   cat scripts/lib/target-check.sh scripts/ota/ota-smoke-target.sh | ssh <gw> 'sudo bash -s'
 #
 # Pairs with:
-#   scripts/ota/ota-certs-sync.sh    — operator workflow to provision OTA certs
 #   scripts/ota/ota-bench-target.sh  — OTA throughput / install-time benchmark
 
 set -u
@@ -181,10 +180,9 @@ if [ -z "$failed" ]; then
 else
     say_fail "failed units present:"
     printf '%s\n' "$failed" | sed 's/^/      /'
-    # Hint for the known "cert source missing" condition — operator workflow is
-    # `scripts/ota/ota-certs-sync.sh` from the host (see docs/OTA_UPDATE.md).
+    # Hint for the known "cert source missing" condition.
     if printf '%s' "$failed" | grep -q 'ota-certs-provision'; then
-        printf '      hint: run scripts/ota/ota-certs-sync.sh on the host to provision certs\n'
+        printf '      hint: provision the OTA certificates (docs/OTA_UPDATE.md, First Boot After Fresh Flash)\n'
     fi
 fi
 
