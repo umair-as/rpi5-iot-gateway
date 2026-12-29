@@ -619,8 +619,8 @@ def add_slot_args(p: argparse.ArgumentParser) -> None:
                    help="every trust root the anchor must hold, without the key- prefix "
                         "(default: the keys the anchor holds; the bundle gate always passes "
                         "the build's enabled roots)")
-    p.add_argument("--algo", default="sha256,rsa2048")
-    p.add_argument("--bits", default=2048, type=int)
+    p.add_argument("--algo", default="sha256,rsa4096")
+    p.add_argument("--bits", default=4096, type=int)
     p.add_argument("--slot-a-device", default=DEFAULT_SLOT_DEVICES["A"])
     p.add_argument("--slot-b-device", default=DEFAULT_SLOT_DEVICES["B"])
     p.add_argument("--fit-a", help="override the A file (staged bundle copy)")

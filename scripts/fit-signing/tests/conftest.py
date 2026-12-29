@@ -148,7 +148,7 @@ def softhsm_workspace(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def softhsm_dev_key(softhsm_workspace):
-    """Generate iotgw-fit-softhsm-dev RSA-2048 keypair + self-signed cert.
+    """Generate iotgw-fit-softhsm-dev RSA-4096 keypair + self-signed cert.
 
     Builds an OpenSSL engine_pkcs11 config pointing at the workspace's
     SoftHSM module and uses it to self-sign a cert against the
@@ -164,7 +164,7 @@ def softhsm_dev_key(softhsm_workspace):
             "--module", softhsm_workspace["module"],
             "--token-label", softhsm_workspace["token_label"],
             "--login", "--pin", softhsm_workspace["pin"],
-            "--keypairgen", "--key-type", "rsa:2048",
+            "--keypairgen", "--key-type", "rsa:4096",
             "--label", SOFTHSM_KEY_LABEL,
             "--id", "01",
         ],
@@ -292,7 +292,7 @@ FIXTURE_ITS = """\
             kernel = "kernel-1";
             fdt = "fdt-1";
             signature-1 {
-                algo = "sha256,rsa2048";
+                algo = "sha256,rsa4096";
                 key-name-hint = "placeholder";
                 sign-images = "kernel", "fdt";
             };
@@ -363,7 +363,7 @@ def fixture_dtb_with_pubkey(tmp_path, softhsm_dev_key):
     subprocess.run(
         [
             require_uboot_tool("fdt_add_pubkey"),
-            "-a", "sha256,rsa2048",
+            "-a", "sha256,rsa4096",
             "-k", str(cert_dir),
             "-n", softhsm_dev_key["key_label"],
             "-r", "conf",

@@ -151,6 +151,10 @@ do_install() {
     openssl rehash ${D}${sysconfdir}/rauc/keyring.d/ >/dev/null
 }
 
+# The root certificates are host files outside SRC_URI. Track them by content: a
+# new root under the same name must not restore the old keyring from sstate.
+do_install[file-checksums] += "${@' '.join('%s:%s' % (c, os.path.exists(c)) for c in (d.getVar('IOTGW_RAUC_KEYRING_CERTS') or '').split())}"
+
 do_install[vardeps] += "IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE IOTGW_RAUC_ENCRYPTION_KEY IOTGW_RAUC_ENCRYPTION_CERT IOTGW_RAUC_BUNDLE_FORMATS"
 
 # bundle-formats is an allowlist checked before anything else: plain bundles

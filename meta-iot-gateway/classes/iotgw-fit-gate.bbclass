@@ -59,7 +59,7 @@ python iotgw_fit_gate_anchor() {
     keys = iotgw_fit_gate_trusted(d)
     if not keys:
         bb.fatal("FIT trust gate: no IOTGW_FIT_TRUST_* root is enabled.")
-    # Key size comes from the algorithm name (rsa2048): fdt_add_pubkey takes the
+    # Key size comes from the algorithm name (rsa4096): fdt_add_pubkey takes the
     # size from each certificate, and FIT_SIGN_NUMBITS only sizes generated keys.
     sign_alg = d.getVar('FIT_SIGN_ALG')
     bits = ''.join(c for c in sign_alg if c.isdigit())

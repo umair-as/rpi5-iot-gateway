@@ -112,7 +112,7 @@ def main():
     a.add_argument("--dtb", required=True)
     a.add_argument("--keys", required=True, nargs="+",
                    help="names of every enabled trust root, without the key- prefix")
-    a.add_argument("--algo", required=True, help="e.g. sha256,rsa2048")
+    a.add_argument("--algo", required=True, help="e.g. sha256,rsa4096")
     a.add_argument("--bits", required=True, type=int)
     f = sub.add_parser("fit")
     f.add_argument("--dtb", required=True)
