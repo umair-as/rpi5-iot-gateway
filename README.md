@@ -9,6 +9,7 @@
 [![Yocto](https://img.shields.io/badge/Yocto-wrynose-orange.svg)](https://www.yoctoproject.org/)
 [![Platform](https://img.shields.io/badge/platform-Raspberry%20Pi%205-c51a4a.svg)](https://www.raspberrypi.com/products/raspberry-pi-5/)
 [![RAUC](https://img.shields.io/badge/OTA-RAUC-green.svg)](https://rauc.io/)
+[![SELinux](https://img.shields.io/badge/SELinux-enforcing-2e7d32.svg)](docs/SELINUX.md)
 
 </div>
 
