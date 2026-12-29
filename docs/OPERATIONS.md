@@ -43,7 +43,7 @@ bundle until its decryption identity has been provisioned. Confirm what an
 artifact actually is with `rauc info --no-verify <bundle>.raucb`.
 
 For OTA feature-gate combinations (crypt default vs verity opt-out, file-key vs
-TPM vs PKCS#11 streaming) and the three locations device key material lives in,
+TPM streaming) and the three locations device key material lives in,
 see [OTA Updates](OTA_UPDATE.md), §Feature-Gating Profiles.
 
 Release version override example:
@@ -92,6 +92,58 @@ environment on next boot. Do **not** zero the partition itself: the vfat
 filesystem and its `ubootenv` label must survive, or the `/uboot-env` mount
 (`LABEL=ubootenv` in fstab) times out and boot drops to emergency mode.
 Recovery from an accidentally zeroed p2: `mkfs.vfat -n ubootenv /dev/sdX2`.
+
+The same gap affects the root slots of a card that held another image. The
+unused blocks of the root filesystem are not written, but dm-verity covers them:
+reading a leftover block fails verification and restarts the board. Use the full
+write, or clear the old slots as below.
+
+### Switch a card between dev and prod
+
+Write the card; an OTA does not do it. Prod's U-Boot trusts only the YubiKey FIT
+key and rejects a dev boot image. The way from dev to prod by OTA is staged and
+needs a device that already trusts that key
+([FIT Boot Signing](FIT_BOOT_SIGNING.md#supported-release-artifacts-under-the-release-profile)).
+Everything on the card is lost, `/data` included.
+
+1. Find the card with `lsblk -o NAME,SIZE,MODEL,TRAN` and check its size. Below it
+   is `/dev/sdX`; on an `mmcblk0` reader the partitions are `mmcblk0p1` and so on.
+
+2. Write the image with the full write above, or faster, clear the old slots first.
+   This works only if the card already has the partition layout of the new image
+   (same `.wks`); otherwise use the full write. `count` must cover the size of
+   the new `<image>.ext4.verity` in MiB.
+
+   ```bash
+   IMG=build/tmp/deploy/images/raspberrypi5/iot-gw-image-prod-raspberrypi5.rootfs   # or -dev-
+   for p in 3 4; do sudo dd if=/dev/zero of=/dev/sdX$p bs=1M count=4096 conv=fsync status=progress; done
+   sudo bmaptool copy $IMG.wic.zst /dev/sdX
+   sudo partprobe /dev/sdX
+   sudo mount /dev/sdX2 /mnt && sudo rm -f /mnt/uboot.env && sudo umount /mnt
+   ```
+
+3. **Prod only:** replace the boot images with the YubiKey-signed pair and add the
+   OTA certificates. The image as built carries file-key signed boot images, which
+   prod's U-Boot rejects. The script checks the pair against the card's own device
+   tree before it changes anything.
+
+   ```bash
+   sudo mount -o uid=$(id -u),gid=$(id -g) /dev/sdX1 /mnt
+   scripts/release/prepare-prod-card.sh /mnt <signed-dir> <ota-cert-dir>
+   sudo umount /mnt
+   ```
+
+   Dev boots as written. To give it OTA certificates, copy `ca.crt`, `device.crt`
+   and `device.key` to `iotgw/ota/` on the same partition.
+
+4. First boot: `/data` grows to the end of the card and new SSH host keys are made,
+   so remove the old entry with `ssh-keygen -R <host>`. Then check
+   `systemctl --failed`, `rauc status` and that the journal has entries.
+
+5. Reboot once. On the first boot the empty `/data` has no SELinux labels yet when
+   the journal and `systemd-tmpfiles` want to write there, so that boot logs to
+   memory only and some `/data` directories are missing. The second boot has both
+   (see [SELinux](SELINUX.md#53-labelling-the-writable-data-partition)).
 
 ## 3) Network Configuration
 
@@ -142,17 +194,30 @@ ls -l /proc/1/ns/mnt /proc/$$/ns/mnt /proc/$pid/ns/mnt
 nsenter -t "$pid" -m ls -ld /tmp
 ```
 
-## 4) Dev SSH Keys (Dev and Desktop Images)
+## 4) Login Credentials (Every Image)
 
-Use `iotgw-dev-ssh-keys` via host file paths:
+One policy for base, dev, desktop and prod:
 
-```conf
-IOTGW_DEV_ROOT_AUTH_KEYS_FILE = "/home/me/keys/root_authorized_keys"
-IOTGW_DEV_DEVEL_AUTH_KEYS_FILE = "/home/me/keys/devel_authorized_keys"
+| Path | Accounts | Credential |
+|---|---|---|
+| Serial console | `root`, `devel` | password |
+| SSH | `devel` only | key only |
+
+Neither credential works on the other path. Set both before the first build:
+
+```bash
+scripts/ssh-key-init.sh         # key pair; private half in ~/.ssh/iotgw_devel
+scripts/set-image-password.sh   # root and devel hashes into kas/local.yml
 ```
 
-For **prod** images, see Section 5: `iotgw-dev-ssh-keys` is dev/desktop-only,
-and prod ships no authorized key and no account with a password.
+```conf
+IOTGW_DEVEL_AUTH_KEYS_FILE = "/home/me/rpi5-iot-gateway/keys/dev/ssh/devel.pub"
+```
+
+`iotgw-ssh-keys` installs that file as `/etc/ssh/authorized_keys.d/devel`, one
+key per line, and the build fails without a usable key. It is the only file
+sshd reads: it sits on the verified root, so an update replaces or revokes a
+key, and a key in `~/.ssh` on `/data` is ignored.
 
 SSH is key-only on every tier (`sshd_config.d/99-iotgw.conf`: password and
 keyboard-interactive authentication off). Key exchange is post-quantum only
@@ -163,35 +228,33 @@ refused, and compression is off. Post-quantum login keys (`ssh-keygen -t
 mldsa44-ed25519`) work from an OpenSSH 10.6 client; the device also has a host
 key of that type. Keep a classic key beside it: an image with an older OpenSSH,
 such as the other slot, ignores the post-quantum one. The account password hashes set in
-`kas/local.yml` serve the serial console, `sudo` and `newrole` on dev and
-desktop; they never work over the network.
+`kas/local.yml` serve the serial console, `sudo` and `newrole`; they never work
+over the network.
 
 ## 5) Prod Administration And Recovery
 
 ### Posture (by design)
 
-A prod image is a closed appliance with **one** login, the OTA operator, and
-**no administrator**.
+A prod image is administered by `devel`, over SSH with its key or on the serial
+console with a password.
 
-- No account has a password. Root's shadow entry is `*`
-  (`iot-gw-image-prod.bb`; the build fails if it is anything else), there is
-  no `devel` account, and the operator account has `*` too. The serial
-  console, `newrole` and `sudo` therefore refuse everyone: `*` matches no
-  password in `pam_unix`. `IOTGW_ROOT_PASSWORD_HASH` in `kas/local.yml` does
-  not reach prod (the recipe's `=` overrides it).
-- Root cannot log in over the network (`PermitRootLogin no`,
-  `AllowUsers iotgw-ops` in `10-iotgw-prod-auth.conf`), and the build refuses
-  a prod rootfs that carries `/root/.ssh/authorized_keys`.
-- `iotgw-ops` is the operator: key-only (the key file is named by
-  `IOTGW_PROD_OPS_AUTH_KEYS_FILE` in `kas/local.yml`; the prod build fails
-  without it), SELinux `staff_t`, no elevation. It may copy a bundle to
-  `/data/ota-tmp`, run `rauc install`, `rauc status` and the mark commands,
-  and read the journal; nothing else on the device is writable to it. The key
-  is read from `/etc/ssh/authorized_keys.d/iotgw-ops` in the image, so an
-  update rotates or revokes it.
+- `root` and `devel` have a password for the serial console, from
+  `IOTGW_ROOT_PASSWORD_HASH` and `IOTGW_DEVEL_PASSWORD_HASH` in
+  `kas/local.yml`. The prod build fails if either is missing or is not
+  sha512crypt or yescrypt. The hashes are in the image and in every bundle, so
+  anyone who has one can guess offline: use long passwords and do not
+  distribute the image. The HDMI terminals have no login prompt.
+- Root cannot log in over the network (`PermitRootLogin no`, `AllowUsers devel`),
+  and the build refuses a prod rootfs that carries `authorized_keys` in a home
+  directory.
+- `devel` logs in over SSH as `staff_t`. Without `sudo` it may copy a bundle to
+  `/data/ota-tmp`, run `rauc install`, `rauc status` and the mark commands, and
+  read the journal. `sudo` asks for the password, except for
+  `sudo systemctl reboot` and `sudo systemctl poweroff`.
 - `sshd` is bound to IPv4 port 22 (`05-iotgw-listen.conf`) with password and
   keyboard-interactive authentication off and all forwarding disabled; the
   firewall admits the port from any IPv4 source.
+- Diagnostic tools (`packagegroup-iot-gw-admin`) are not installed.
 
 ### What administers a prod device
 
@@ -200,23 +263,32 @@ A prod image is a closed appliance with **one** login, the OTA operator, and
 | OTA, automatic (`ota-updater.timer`) — **dev only** | Prod ships no updater (`packagegroup-iot-gw-prod` keeps periodic polling out by decision); on dev, 2 min after boot and then hourly, `ota-update-check` fetches the fleet manifest over mTLS and runs `rauc install <bundle-url>` when the manifest version is newer than the booted slot. RAUC verifies the bundle signature; the bundle hooks record the new slot as "on trial". | `/etc/ota/updater.conf` and a valid device certificate (`ota-certs-provision`: from `/boot/iotgw/ota/` on the card at first boot, then kept in `/data/ota/certs`); a reachable OTA server; a healthy `/data` (installs are refused on a degraded boot). |
 | A/B fallback (U-Boot boot counters) | Each slot has `BOOT_A_LEFT`/`BOOT_B_LEFT` attempts (3 by default) in the U-Boot environment on p2. A slot on trial is marked good by `rauc-mark-good.service` on its first healthy boot (`iotgw-mark-good-gate`: a degraded boot of a slot still on trial is *not* marked good); when the attempts are exhausted U-Boot boots the other slot. Both slots exhausted: U-Boot halts. | The `/uboot-env` partition (p2) and the previous slot still holding a bootable, signed image. |
 | Physical reflash | [Section 2](#2-flash-media): write the `.wic.zst` to the card. Writes every partition, including `/data`, so the device comes back provisioned from scratch (OTA certificate from the card's `/boot/iotgw/ota/` again). | Physical access. |
-
-| OTA operator over SSH (`iotgw-ops`) | `scp bundle.raucb iotgw-ops@<device>:/data/ota-tmp/`, then `ssh iotgw-ops@<device> rauc install /data/ota-tmp/bundle.raucb`; `rauc status`, `rauc status mark-good` / `mark-bad`, `journalctl` for diagnosis. The install itself runs in the RAUC daemon as on every tier. | The operator's key (built in), network reachability, a healthy `/data`. |
-
-What is **not** a mechanism on prod, because each needs an administrator shell: `iotgw-rauc-install` (its `systemd-run` dispatch), `systemctl`, the serial console, and the "key for this boot" procedure below (dev and desktop only).
+| `devel` over SSH | `scp bundle.raucb devel@<device>:/data/ota-tmp/`, then `ssh devel@<device> rauc install /data/ota-tmp/bundle.raucb` and `sudo systemctl reboot`; `rauc status`, `rauc status mark-good` / `mark-bad`, `journalctl` for diagnosis. The install itself runs in the RAUC daemon as on every tier. | The key (built in), network reachability, a healthy `/data`. |
+| Serial console | Login as `root` (lands in `sysadm_t`) or `devel` with the password: full administration, also when the network or SSH is down. | Physical access and the password. |
 
 ### Operational limits — know these before flashing prod
 
 - A broken automatic OTA path (expired or missing device certificate —
   `ota-updater.service` has `ConditionPathExists=/etc/ota/device.crt` — or an
-  unreachable server) is recoverable by the operator over SSH with a staged
+  unreachable server) is recoverable by `devel` over SSH with a staged
   bundle, as long as the device is reachable and `/data` is healthy. A `/data`
-  that fails to mount or fsck (degraded boot) refuses installs and seeds the
-  operator's home from the image, so the key still works but nothing can be
-  staged: **reflash is the only path** there.
-- Operator rollback: `rauc status mark-active <other slot>` from the operator
-  account switches the next boot to the previous slot while it still holds a
+  that fails to mount or fsck (degraded boot) refuses installs. SSH and the
+  console still work for diagnosis, but nothing can be staged: **reflash is the
+  only path** there.
+- `scripts/run-target-checks.sh` cannot run on prod: it cannot enter the `sudo`
+  password. Copy each check with its helper to the device and run it as root on
+  the serial console, one at a time:
+  `cat scripts/lib/target-check.sh scripts/ota/ota-smoke-target.sh > ota-smoke.sh`.
+  `exposure` also needs `scripts/security/listen-allowlist.txt` beside it.
+- Operator rollback: `rauc status mark-active <other slot>` as `devel`
+  switches the next boot to the previous slot while it still holds a
   bootable, signed image; the install after that overwrites it.
+- SELinux denials over SSH, as `devel`:
+  `journalctl -b _TRANSPORT=audit -g 'avc:.*denied'`. journald receives every
+  audit record next to `auditd` (`systemd-journald-audit.socket`), so the
+  journal also holds login and command records. Prod has no analysis tools:
+  save the output, analyse it on a workstation or a dev image, reproduce it
+  there, and ship the fix in a bundle.
 - Diagnostics: `journalctl` and `rauc status` over SSH; offline, pull the card
   and read `/data` (ext4: audit log under `/data/log/audit`, RAUC events in
   `/data/rauc-events.log`, the pre-init log is not persisted).
@@ -226,48 +298,26 @@ What is **not** a mechanism on prod, because each needs an administrator shell: 
 
 ### Dev and desktop images
 
-Root has a password (`IOTGW_ROOT_PASSWORD_HASH` in `kas/local.yml`; the
-layer default is `*`) for the serial console and `newrole`; `devel` has
-`sudo` and its own hash. Both accounts get keys from `iotgw-dev-ssh-keys`.
-A key added on the device under `/home/devel/.ssh/authorized_keys` persists
-(`/home` is bound from `/data/home`); one under `/root/.ssh/authorized_keys`
-is gone at the next reboot (`/root` is a tmpfs overlay), so root keys are
-delivered through the build. The runbook below is for a dev or desktop
-device whose baked keys are wrong.
+The login policy is the same (Section 4). `devel` has `sudo` without a password
+there, and more device groups.
 
-### Runbook (dev/desktop): a key for this boot, from the serial console
+### Runbook: a key for this boot, from the serial console
 
-1. **Verify the current sshd policy**:
+For a device whose built-in key is lost. Log in on the console as `root`:
 
-   ```bash
-   sshd -T -f /etc/ssh/sshd_config_readonly 2>/dev/null | grep -iE 'permitrootlogin|passwordauthentication|pubkeyauthentication|authorizedkeysfile'
-   ls -l /etc/ssh/sshd_config.d/ 2>/dev/null
-   ```
+```bash
+sshd -T -f /etc/ssh/sshd_config_readonly 2>/dev/null | grep -iE 'allowusers|permitrootlogin|passwordauthentication|authorizedkeysfile'
+cat >> /etc/ssh/authorized_keys.d/devel <<'EOF'
+ssh-ed25519 AAAA... operator@workstation
+EOF
+```
 
-   Expected: `permitrootlogin prohibit-password`, `passwordauthentication no`,
-   `pubkeyauthentication yes`, `authorizedkeysfile .ssh/authorized_keys`.
-
-2. **Install the key** (inline paste, or a file from a USB stick /
-   kermit-over-serial); for `devel`, use `/home/devel/.ssh` and `devel:devel`
-   ownership, and it persists:
-
-   ```bash
-   install -d -m 0700 -o root -g root /root/.ssh
-   cat >> /root/.ssh/authorized_keys <<'EOF'
-   ssh-ed25519 AAAA... operator@workstation
-   EOF
-   chmod 0600 /root/.ssh/authorized_keys
-   ```
-
-   The file must be `0600` and owned by the account or sshd refuses it
-   (`StrictModes yes` default). No sshd reload is needed: `authorized_keys`
-   is read on every connection.
-
-3. **Verify login from your workstation**:
-
-   ```bash
-   ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/<operator_key> root@<device>
-   ```
+Expected policy: `allowusers devel`, `permitrootlogin no`,
+`passwordauthentication no`, `authorizedkeysfile /etc/ssh/authorized_keys.d/%u`.
+The file must stay owned by root and not writable by others (`StrictModes`).
+sshd reads it on every connection, so no reload is needed. The next reboot
+restores the shipped file: put the new key in `IOTGW_DEVEL_AUTH_KEYS_FILE` and
+ship an image.
 
 ### Cautions
 
@@ -280,13 +330,9 @@ device whose baked keys are wrong.
   image on every boot, so nothing written there survives a reboot, a RAUC
   install or a slot switch. `/home` is bound from `/data/home` and does
   survive all three, shared by both slots.
-- **The `devel` user (dev and desktop images)** has its home on
-  `/data/home/devel`. On the first boot of a `/data` without it, the pre-init
-  copies the image's `/home/devel` (including the
-  `iotgw-dev-ssh-keys` `authorized_keys`) there once. Later images do not
-  refresh that copy: a changed developer key reaches an existing device only
-  by editing `/home/devel/.ssh/authorized_keys` on it, or by deleting
-  `/data/home/devel` so the next boot copies it again.
+- **The `devel` user** has its home on `/data/home/devel`. On the first boot of a
+  `/data` without it, the pre-init copies the image's `/home/devel` there once;
+  later images do not refresh that copy. The SSH key is not in it.
 
 ## 6) Install OTA And Verify
 
@@ -316,9 +362,8 @@ findmnt -no SOURCE,FSTYPE /proc/1/root/home       # /dev/...p5[/home] ext4
 cat /uboot-env/iotgw-trial-slot 2>/dev/null       # slot on trial since its install, if any
 ```
 
-A degraded boot (no usable `/data`) keeps the shipped configuration (dev and
-desktop: baked keys and the console password still work; prod: still no
-login) and refuses OTA installs. It is marked good as
+A degraded boot (no usable `/data`) keeps the shipped configuration (the built-in SSH
+key and the console passwords still work) and refuses OTA installs. It is marked good as
 usual, except on a slot still on trial since its install
 (`/uboot-env/iotgw-trial-slot`), which falls back to the previous slot.
 
@@ -334,7 +379,7 @@ journalctl -u edge-healthd --no-pager -n 100
 For repeated gateway operations, keep a tmux session on the target:
 
 ```bash
-ssh -t root@<device> 'tmux new-session -A -s gateway'
+ssh -t devel@<device> 'tmux new-session -A -s gateway'
 ```
 
 `-A` attaches when the session exists and creates it otherwise. The server
@@ -364,9 +409,8 @@ picks it at login from `/etc/selinux/<policy>/contexts`:
 | Login | Domain | Can administer the system |
 |---|---|---|
 | Serial console, `root` | `sysadm_t` | yes |
-| SSH, `root` (key only) | `staff_t` | no: elevate first |
-| SSH, `devel` (dev, desktop) | `staff_t` | no: elevate with `sudo` |
-| SSH, `iotgw-ops` (prod) | `staff_t` | no: stages and installs bundles only |
+| Serial console, `devel` | `staff_t` | no: elevate with `sudo` |
+| SSH, `devel` | `staff_t` | no: elevate with `sudo` |
 
 The console mapping means physical access to the UART is administrator
 access. SSH sessions start with less and elevate explicitly:
@@ -378,23 +422,21 @@ newrole -r sysadm_r        # any account whose SELinux user may hold sysadm_r; a
 ```
 
 `sudo` takes the role and type from `/etc/sudoers.d/10-iotgw-admin-selinux`.
-`newrole` authenticates through PAM and asks for the account's own password,
-so it works only for an account that has one. Prod has no path to
-`sysadm_t`: no account is in the `sudo` group, no account has a password, and
-root cannot log in at all (no password, `PermitRootLogin no`). Its one login is
-the OTA operator, `iotgw-ops`, with the key given at build time: it copies a
-bundle to `/data/ota-tmp`, runs `rauc install`, `rauc status` and the mark
-commands, and reads the journal. Everything else on prod is changed through
-OTA images or a reflash.
+`newrole` authenticates through PAM and asks for the account's own password.
 
-Under enforcing, a `Permission denied` for root in an SSH shell is usually
-the `staff_t` domain, not a file mode or a mount. Check the domain first, then
-read the denial from an administrator shell: `staff_t` cannot read the audit
-log, and `ausearch` there prints `<no matches>` whatever the log holds.
+A console login as `devel` works, but its systemd user manager does not start, so
+`systemctl --user` is unavailable there and `user@1000.service` leaves the system
+`degraded` until the next boot
+([open limitations](SELINUX_ENFORCING.md#3-open-limitations)).
+
+Under enforcing, a `Permission denied` in an SSH shell is often the `staff_t`
+domain, not a file mode or a mount. Check the domain first, then read the denial
+from an administrator shell: `staff_t` cannot read the audit log, and `ausearch`
+there prints `<no matches>` whatever the log holds.
 
 ```bash
 id -Z                      # in the SSH shell
-newrole -r sysadm_r        # then, as sysadm_t:
+sudo -i                    # then, as sysadm_t:
 ausearch -m avc -ts recent
 ```
 

@@ -209,8 +209,8 @@ Whether a kernel rebuild breaks that trust depends on the signing key in use:
   modules become independently rebuildable. See `docs/KERNEL.md`, "Persistent
   module-signing key".
 
-Every bundle carries the bootfiles archive and both slot FITs
-(`IOTGW_RAUC_UPDATE_BOOTFILES = "1"`; the assembly gate fails without it), and
+Every bundle carries the bootfiles archive and both slot FITs (the assembly
+gate fails without them), and
 under dm-verity a rootfs without its matching slot FIT cannot boot, so a
 rootfs-only update that moves modules is not possible.
 

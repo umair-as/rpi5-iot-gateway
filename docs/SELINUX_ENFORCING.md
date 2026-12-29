@@ -18,7 +18,7 @@ a `sysadm_t` shell may switch modes (SELINUX.md §4.2), so open one first and
 keep it open.
 
 ```sh
-newrole -r sysadm_r   # SSH root; a named admin in the sudo group uses sudo -i
+sudo -i               # SSH as devel
                       # (console root is already sysadm_t); check id -Z, keep this shell
 systemd-run --on-active=20m systemctl reboot   # safety net, armed before the switch
 ausearch -m avc -ts boot | grep -c 'avc:'   # baseline
@@ -44,13 +44,13 @@ unable to read its own configuration. Traps when collecting the denials:
 - `ausearch -ts <time>` can return nothing even when `audit.log` holds
   matching records. When counts look wrong, filter the raw log by the epoch
   in `audit(<epoch>.<ms>:<id>)` instead.
-- **An SSH root session cannot count denials.** It is `staff_t`, which may not
+- **A plain SSH session cannot count denials.** It is `staff_t`, which may not
   read `audit.log` even in permissive mode, so `ausearch` prints
   `<no matches>`, and that is not zero. Read the log only from a `sysadm_t`
   shell. To analyse it elsewhere, write it to `/home` from that shell and copy
-  the file off over SSH. The same holds for the target check scripts: over
-  SSH as root they run in `staff_t`; on an enforcing board run them from a
-  `sysadm_t` login.
+  the file off over SSH. The target check runner logs in as `devel` and
+  uses `sudo`, which lands in `sysadm_t`; prod asks for the password there, so
+  run the scripts from the console.
 - `grep 'permissive=0'` keeps only what was actually blocked; the rest of the
   log is what permissive mode let through. On a log from permissive running
   it therefore finds nothing, which reads as "ready for enforcing" when the
@@ -128,9 +128,8 @@ exit non-zero on any `not ok`.
   refused, so they cannot be satisfied by a permissive boot. It restarts
   `systemd-timesyncd` and starts transient units; the header lists every side
   effect. It is registered in `scripts/run-target-checks.sh` as
-  `selinux-enforcing` but not in the default set: an SSH root login lands in
-  `staff_t`, where the script bails out, so the runner only works for a login
-  that lands in `sysadm_t`. Otherwise run it on the serial console.
+  `selinux-enforcing` but not in the default set: it changes the
+  running system. On prod run it on the serial console.
 - **What `run_as` can and cannot answer.** The on-board script runs commands in
   a chosen domain through `systemd-run -p SELinuxContext=…`. That cannot answer
   "may domain X read file Y". A process enters a domain only by executing a
@@ -226,9 +225,8 @@ a fallback inside glibc replaces the failed read (§1.1).
 
 The `UsePAM` line sshd warns about at startup ("Unsupported option") comes
 from meta-selinux's `50-selinux.conf`, which assumes a PAM build. Root
-password logins are refused by design (`PermitRootLogin prohibit-password`
-in `99-iotgw.conf`), so a password prompt after a failed root key is the
-client trying its next method, not a way in.
+password logins are refused by design (`PermitRootLogin no`
+in `99-iotgw.conf`), over the network, with a key too.
 
 ### 2.6 No persistent `/etc` layer
 
@@ -241,6 +239,14 @@ a reboot discards them.
 
 ## 3. Open limitations
 
+Prod was validated on the board under enforcing in December 2026: both slots
+boot, PID 1 runs in `init_t`, console logins land in `sysadm_t` and SSH logins in
+`staff_t`, a bundle installs over SSH, and the default smoke checks report no
+failure. The only denials of a normal boot are three from `systemd-hwdb`
+(`systemd_hw_t`: a namespace file, `/dev/kmsg` and a datagram socket); the unit
+succeeds without them. DX-M1 inference is not covered, because prod does not
+ship that stack.
+
 Every image boots enforcing, with no permissive domain in the policy. The
 rootfs build fails if the store declares a permissive domain not listed in
 `IOTGW_SELINUX_PERMISSIVE_DOMAINS_EXPECTED` (empty by default;
@@ -250,6 +256,14 @@ a built store; on a device `seinfo --permissive` prints nothing. A
 (`security/selinux/ss/services.c`, `permissive_map`);
 `CONFIG_SECURITY_SELINUX_DEVELOP` governs only the global switch.
 
+- **The first boot of a new card logs to memory only.** `/data` is labelled after
+  the journal and `systemd-tmpfiles` first need it ([SELINUX.md](SELINUX.md) §5.3).
+  The second boot is complete.
+- **No systemd user manager for `devel` on the console.** `/run/user/1000` is
+  labelled for the SELinux user `user_u`, while `devel` logs in as `staff_u`, so
+  its user manager (`staff_systemd_t`) may not create its directory there and
+  `user@1000.service` fails. The login and `sudo` work. SSH logins do not start a
+  user manager.
 - **RAUC cannot unmount the FAT boot partition.** Under enforcing `rauc_t` is
   refused the unmount and the hook falls back to remounting it read-only. The
   FAT dirty bit does not depend on it: a clean unmount does not clear that bit,
@@ -258,12 +272,10 @@ a built store; on a device `seinfo --permissive` prints nothing. A
 - **No recovery boot path.** The kernel command line is signed into the slot
   FIT, so there is no `selinux=0` or `enforcing=0` fallback; recovery from a
   slot that fails under enforcing is the A/B boot-counter fallback.
-- **Prod has no runtime switch to permissive.** `kas/uboot-prod-hardening.yml`
+- **Prod has no runtime switch to permissive.** `kas/prod-hardening.yml`
   removes `CONFIG_SECURITY_SELINUX_DEVELOP`, so `setenforce` and `enforcing=`
   have no effect there and recovery from a bad policy is the A/B fallback. Dev
   and desktop keep it, so `setenforce 0` works from a `sysadm_t` shell.
-- **Prod has not been booted enforcing on hardware.** It carries the same
-  policy as dev and desktop, with less software.
 - **Boot-time oneshots run in `initrc_t`.** Every long-running daemon has a
   domain of its own, but a oneshot whose executable is labelled `bin_t` runs in
   `initrc_t`, which is unconfined toward files (SELINUX.md §4.1.1). That covers

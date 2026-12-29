@@ -77,6 +77,9 @@ make sign-slot-fits-yk SLOT_FITS_IMAGE=iot-gw-image-prod   # operator: YubiKey P
 make bundle IMAGE=prod
 ```
 
+A prod card needs the signed boot images added after writing:
+[Switch a card between dev and prod](OPERATIONS.md#switch-a-card-between-dev-and-prod).
+
 Do not start a build in another composition (dev, desktop, even `bitbake -n`)
 between the prod image build and `make bundle IMAGE=prod`. Starting one
 makes sstate remove the prod deploy outputs, including the slot FITs you just

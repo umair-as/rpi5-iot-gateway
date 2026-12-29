@@ -61,7 +61,7 @@ Use a dedicated keypair (do not reuse RAUC or mTLS keys):
 ```bash
 FIT_KEY_DIR="${IOTGW_RAUC_KEY_DIR}/fit"  # or any secure directory
 install -d -m 700 "$FIT_KEY_DIR"
-openssl genrsa -out "$FIT_KEY_DIR/iotgw-fit-dev.key" 2048
+openssl genrsa -out "$FIT_KEY_DIR/iotgw-fit-dev.key" 4096
 openssl req -new -x509 \
   -key "$FIT_KEY_DIR/iotgw-fit-dev.key" \
   -out "$FIT_KEY_DIR/iotgw-fit-dev.crt" \
@@ -73,7 +73,7 @@ chmod 644 "$FIT_KEY_DIR/iotgw-fit-dev.crt"
 
 ## Enable FIT Signing in Local Config
 Point the `fit_signing` block in `kas/local.yml` (shown above) at the key
-directory. `IOTGW_FIT_SIGNING`, `UBOOT_SIGN_ENABLE`, `FIT_HASH_ALG`/`FIT_SIGN_ALG`
+directory. `UBOOT_SIGN_ENABLE`, `FIT_HASH_ALG`/`FIT_SIGN_ALG`
 and `FIT_GENERATE_KEYS` are set by the distro (`iotgw-common.inc`); only the
 operator key path and name live in `kas/local.yml`.
 
@@ -289,6 +289,8 @@ sudo apt install uv
 make tools-venv
 
 # Operator signing targets enter this environment via `uv run`.
+# They need OpenSSL's engine_pkcs11, which Fedora does not ship for OpenSSL 3:
+# there, run them in an Ubuntu container with the YubiKey passed through.
 make sign-slot-fits-yk
 make sign-slot-fits-softhsm
 
@@ -367,7 +369,7 @@ softhsm2-util --module "$SOFTHSM_MOD" --init-token --free \
 # 3. Generate the dev signing keypair on the token.
 pkcs11-tool --module "$SOFTHSM_MOD" --token-label iotgw-fit-dev \
     --login --pin 1234 \
-    --keypairgen --key-type rsa:2048 \
+    --keypairgen --key-type rsa:4096 \
     --label iotgw-fit-softhsm-dev --id 01
 
 # 4. OpenSSL engine_pkcs11 config. PIN keeps the dev PIN out of every
@@ -603,7 +605,7 @@ sole trust root. Forcing SoftHSM off matters because a developer's
 `kas/local.yml` may enable all three roots; without it a release build
 composed on that config would carry the SoftHSM dev key in the DTB. The
 overlay uses bare assignments. The `Makefile` composes it with `prod` and
-`bundle IMAGE=prod`, together with `kas/uboot-prod-hardening.yml`; both are
+`bundle IMAGE=prod`, together with `kas/prod-hardening.yml`; both are
 required, and the target fails before kas starts if either is missing. It
 comes after `kas/local.yml` so it wins by parse order. A release
 build therefore picks up the release trust profile without any manual
@@ -673,10 +675,13 @@ release anchor the bundle ships.
 The output `iot-gw-image-prod-bundle-full-fit.raucb` is the deliverable
 for field rollout — install it on a device that was previously
 provisioned (initial flash via a dev or dual-trust SD image, then moved
-to release trust in stages). Signed production initial-flash SD images are
-not currently part of the supported flow. An OTA never replaces the trust
-anchor, and the device refuses an anchor change that narrows trust unless
-the operator has verified it, so the move is staged:
+to release trust in stages). To start a device on prod directly, write the
+`.wic.zst` and replace its two boot images with the signed pair before the first
+boot: [Switch a card between dev and prod](OPERATIONS.md#switch-a-card-between-dev-and-prod).
+
+An OTA never replaces the trust anchor, and the device refuses an anchor
+change that narrows trust unless the operator has verified it, so the move by
+OTA is staged:
 
 1. OTA the release bundle. The device's pre-install handler accepts it only
    when the current (dual-trust) anchor already trusts the YubiKey key that
@@ -710,7 +715,7 @@ you've also taken on responsibility for not flashing the resulting
 The default flow above signs the FIT inside bitbake against a file-based
 RSA key under `UBOOT_SIGN_KEYDIR`. The HSM-backed flow moves the FIT
 signing key to a PKCS#11 token (the YubiKey PIV slot 9a in this
-repository's example, RSA-2048) and performs the signing as a
+repository's example, RSA-4096) and performs the signing as a
 **post-build** step. The bitbake-side signer stays file-based; only the
 deploy artifact is re-signed.
 
@@ -791,7 +796,7 @@ things, in order:
    with the same key produces identical bytes), so the log line is
    the authoritative success signal. The optional `--verify` is a
    *structural* check on top: it asserts every signature node
-   carries `Sign algo: sha256,rsa2048:<KEY_NAME_HINT>` and a non-empty
+   carries `Sign algo: sha256,rsa4096:<KEY_NAME_HINT>` and a non-empty
    `Sign value`. It does **not** cryptographically verify the
    signature against the slot's public key — for that, run
    `mkimage -V` against a DTB that embeds the expected pubkey.
@@ -813,11 +818,11 @@ failure:
 
 ```
    Using 'conf-bcm2712-rpi-5-b.dtb' configuration
-   Verifying Hash Integrity ... sha256,rsa2048:iotgw-fit-dev-  error!
+   Verifying Hash Integrity ... sha256,rsa4096:iotgw-fit-dev-  error!
 Verification failed for '<NULL>' hash node in 'conf-bcm2712-rpi-5-b.dtb' config node
-sha256,rsa2048:iotgw-fit-dev-  error!
+sha256,rsa4096:iotgw-fit-dev-  error!
 Verification failed for '<NULL>' hash node in 'conf-bcm2712-rpi-5-b.dtb' config node
-sha256,rsa2048:iotgw-fit-dev+ OK
+sha256,rsa4096:iotgw-fit-dev+ OK
 ```
 
 U-Boot tries the FIT's signature against every required key in the control
@@ -829,14 +834,14 @@ On a YubiKey-signed FIT, `dumpimage -l` shows, for every
 configuration:
 
 ```
-Sign algo:    sha256,rsa2048:iotgw-fit-yk-2027
-Sign value:   <256 bytes of fresh RSA-2048 signature>
+Sign algo:    sha256,rsa4096:iotgw-fit-yk-2027
+Sign value:   <512 bytes of fresh RSA-4096 signature>
 Timestamp:    <signing time, not build time>
 ```
 
 Compared against the file-signed source, the configurations'
 `Sign value` bytes are entirely different and the `Timestamp` is the
-post-build signing wall clock. Both keys produce 256-byte RSA-2048
+post-build signing wall clock. Both keys produce 512-byte RSA-4096
 signatures over the same hash, so byte-length is identical — only the
 content differs.
 
@@ -947,7 +952,7 @@ project explicitly chooses a relaxed signing-server policy.
 
 ### Slot 9a provisioning reference
 
-Provision slot 9a with an RSA-2048 private key generated on-device,
+Provision slot 9a with an RSA-4096 private key generated on-device,
 create or import the matching public certificate used for U-Boot FIT
 verification, and capture the YubiKey F9 attestation certificate in the
 release key-management record. Private-key material must never be

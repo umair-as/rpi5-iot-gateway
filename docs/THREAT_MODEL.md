@@ -61,10 +61,11 @@ control that maps to no in-scope position is a nicety, however good it sounds.
 | A5 | Physical / removable storage | SD contents, UART, U-Boot console | boot-chain signing, console policy, storage-at-rest posture |
 | A6 | Update-path actor (bundle source, D-Bus caller) | Rootfs replacement, slot/boot state | bundle signature policy, installer authorization, anti-rollback |
 
-Notes on scope: A4 is largely development-only — production images carry no
-account with a password and no administrator: root cannot log in, the serial
-console has no login, and the single SSH account (`iotgw-ops`, key-only,
-`staff_t`) can only stage and install update bundles. A5 is bounded by the
+Notes on scope: A4 on production images is `devel` alone: SSH with a key, no
+root over the network, and `sudo` that asks for the password except for reboot
+and power-off. The serial console takes the root and devel passwords, so A5
+includes offline guessing of the hashes by anyone who holds the image or card.
+A5 is bounded by the
 documented absence of OTP-rooted secure boot; see `docs/FIT_BOOT_SIGNING.md`
 for what signing does and does not cover.
 

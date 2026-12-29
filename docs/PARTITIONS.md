@@ -131,7 +131,7 @@ slot.
 **Purpose:**
 - Persistent application data and user data
 - Persistent runtime state re-homed off the read-only rootfs (journald and audit
-  logs, SSH host keys, TPM2 PKCS#11 token DB, and more)
+  logs, SSH host keys, and more)
 - `/home` (`/data/home`, bound over `/home` before systemd starts)
 - Rootless container storage (`/data/home/iotgw-ctr/.local/share/containers`, through the `/home` bind)
 

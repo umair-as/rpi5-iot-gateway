@@ -228,17 +228,25 @@ require, with the same module coverage as standard.
 The layer is essentially three things: userspace, policy, and the bbappends
 that activate libselinux in oe-core recipes.
 
-### Userspace (via `packagegroup-core-selinux`)
-- `libselinux` / `libsemanage` / `libsepol` — kernel API, policy
-  management, policy database parsing
-- `policycoreutils` — `sestatus`, `setfiles`, `restorecon`, `fixfiles`,
-  `semodule`, `semanage`, `runcon`, `secon`
-- `selinux-python` — `audit2allow`, `audit2why`, `sepolgen`. Daily drivers.
+### Userspace
+
+Every image (`packagegroup-iot-gw-selinux`), which is all that enforcing needs:
+- `libselinux` / `libsepol` and `libselinux-bin` — kernel API, `getenforce`,
+  `matchpathcon`
+- `policycoreutils` — `sestatus`, `setfiles`, `restorecon`, `fixfiles`, `secon`
+
+Images with the administrator tools, so not prod (`packagegroup-iot-gw-admin`):
+- `semodule`, `newrole`, `setsebool`, `checkpolicy`
+- `selinux-python` — `semanage`, `audit2allow`, `audit2why`. Daily drivers.
 - `setools` — `sesearch`, `seinfo`. Advanced policy inspection.
-- `selinux-autorelabel` — systemd unit that runs `restorecon -R /` on
-  first boot when `/.autorelabel` exists, then deletes the marker. Masked on
-  this distro (`iotgw-rootfs.bbclass`): the root is labelled at build time and
-  cannot hold `/.autorelabel` (§5.3).
+
+Left out: the sandbox (setuid `seunshare`), the GUI and D-Bus service, and
+`selinux-autorelabel`, which relabels on first boot when `/.autorelabel` exists:
+the root is labelled at build time and cannot hold that file (§5.3). Its unit
+name stays masked (`iotgw-rootfs.bbclass`).
+
+Prod also has no policy module store (`/var/lib/selinux`) and no `.pp` files:
+only `semodule` reads them. The policy the kernel loads is in `/etc/selinux`.
 
 ### Policy
 - The 5 refpolicy variants above. `refpolicy-mcs` is required via
@@ -490,9 +498,8 @@ leave the runtime answer to the program that does the job.
 
 ### 4.2 Roles: why root cannot always run `setenforce`
 
-Root is not one thing under SELinux. Logging in over SSH lands in
-`root:staff_r:staff_t`, an administrator domain that may **not** switch
-enforcing off. Only domains such as `sysadm_t` carry that permission
+Root is not one thing under SELinux. A `root:staff_r:staff_t` shell is an
+administrator domain that may **not** switch enforcing off. Only domains such as `sysadm_t` carry that permission
 (`seinfo -a can_setenforce -x` lists them). A shell switches role with
 `newrole`, which asks for the user's password:
 
@@ -505,8 +512,8 @@ id -Z                  # root:sysadm_r:sysadm_t:…  — this shell may setenfor
 A named administrator account steps up with sudo instead: the sudoers rule
 for the admin group carries `ROLE=sysadm_r TYPE=sysadm_t`, so `sudo -i`
 lands in `sysadm_t` and the audit log names the person, not just root.
-`newrole` is the path for root over SSH and for accounts outside the `sudo`
-group.
+`newrole` is the path for accounts outside the `sudo` group. Root itself has no
+SSH login.
 
 Services started by systemd cannot do it either (`init_t`, `initrc_t`), so
 a timer that "switches back after ten minutes" does not work. Open the
@@ -527,8 +534,8 @@ takes the first listed role that user may hold:
 | Serial console (`login`) | `local_login_t` | `contexts/users/root` | `sysadm_t` |
 | SSH | `sshd_t` | `default_contexts` (the `sshd_t` line in `contexts/users/root` is commented out) | `staff_t` |
 
-So a console login is already `sysadm_t`, and an SSH login has to ask with
-`newrole`. That is deliberate: a remote session gets less power until it
+So a console login is already `sysadm_t`, and an SSH login (`devel`) has to
+elevate with `sudo`. That is deliberate: a remote session gets less power until it
 re-authenticates. Keep it that way rather than uncommenting the `sshd_t`
 line.
 
@@ -555,7 +562,7 @@ permission on a file labelled `bin_t`?** The pattern is “who → action →
 object”. For other classes, the target need not be a file: with
 `-c process -p transition`, it is the destination process domain.
 
-Example output from an SSH root login on the gateway (the exact rule may
+Example output from a root shell in `staff_t` on the gateway (the exact rule may
 differ between policy builds):
 
 ```text
@@ -661,7 +668,7 @@ above exercises `id`, not the authentication helper.
 | `rpi5.yml` | pulls in the `meta-selinux` layer (branch `master`, SHA-pinned) |
 | `meta-iot-gateway/conf/distro/include/iotgw-common.inc` | `DISTRO_FEATURES += " selinux"`, `PREFERRED_PROVIDER_virtual/refpolicy = "refpolicy-mcs"`, `IOTGW_SELINUX_MODE ??= "enforcing"` → `DEFAULT_ENFORCING` |
 | `.../recipes-kernel/linux/files/fragments/security-prod.cfg` | the kernel LSM stack (always applied via the `igw_security_prod` feature) |
-| `.../recipes-core/packagegroups/packagegroup-iot-gw-selinux.bb` | `packagegroup-core-selinux`, `refpolicy-mcs`, `iotgw-selinux-relabel` |
+| `.../recipes-core/packagegroups/packagegroup-iot-gw-selinux.bb` | SELinux runtime tools, `refpolicy-mcs`, `iotgw-selinux-relabel` |
 | `.../recipes-core/images/iot-gw-image-base.inc` | installs that packagegroup + `IMAGE_CLASSES += "selinux-image"` (build-time labelling) |
 | `.../recipes-security/refpolicy/refpolicy-mcs_%.bbappend` | adds the `iotgw` module, `file_contexts.subs`/`.local`, the `%sudo`→`staff_u` seusers entry |
 | `.../recipes-security/refpolicy/files/policy/iotgw.{te,if,fc}` | project domains, e.g. `rauc_t`, `iotgw_overlay_t`, edge-healthd, the OTBR agent and web UI, the DX-M1 desktop stack |
@@ -719,6 +726,16 @@ journal, …). Three pieces fix that:
   `/data/.iotgw-selinux-labels` (first boot, or an OTA to a slot with a
   different policy), and is a no-op otherwise.
 
+`/data/machine-id` cannot wait for that service: journald reads it earlier in
+the boot and may not read an unlabelled file. `iotgw-machine-id` therefore labels
+it itself, before binding it over `/etc/machine-id`.
+
+The relabel runs after `systemd-tmpfiles`, so that it covers what tmpfiles
+creates. On the first boot of a new card this is too late: `/data` itself is still
+`unlabeled_t`, and SELinux refuses the journal flush and the directories tmpfiles
+wants to create. That boot keeps its journal in memory; the next one is complete.
+An OTA update keeps `/data` and its labels, so it is not affected.
+
 Check a path: `matchpathcon /data/home/devel` (expect `user_home_dir_t`).
 A `semodule`/`semanage` transaction on the device regenerates both context
 files from the policy store and drops these entries; none runs on this image.
@@ -762,7 +779,7 @@ systemd --version | grep -o '[-+]SELINUX'
 ```sh
 setenforce 0          # back to permissive; fix policy; setenforce 1
 ```
-This works only from a `sysadm_t` shell (§4.2); from a plain SSH root login
+This works only from a `sysadm_t` shell (§4.2); from a plain SSH login
 it is refused. A reboot returns to the shipped mode (enforcing); the policy
 fix ships in a new bundle.
 

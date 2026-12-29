@@ -195,11 +195,14 @@ Unnecessary kernel modules are blacklisted to reduce attack surface.
 - **SSH server:** `sshd.service` without a systemd namespace sandbox, so admin
   sessions see the real `/etc`, `/tmp` and `/run`; SELinux confines them by
   domain instead. Every tier is key-only: password and keyboard-interactive
-  authentication and X11 forwarding are off (`99-iotgw.conf`), root logs in by
-  key only (`PermitRootLogin prohibit-password`) and lands in `staff_t`. Prod
-  repeats the key-only policy and disables TCP, Unix-socket, agent and tunnel
-  forwarding (`10-iotgw-prod-auth.conf`); it ships no key and no password, so
-  it has no login path at all (`docs/OPERATIONS.md` §5).
+  authentication and X11 forwarding are off, only `devel` may log in and root may
+  not (`99-iotgw.conf`). The key file is on the verified root
+  (`/etc/ssh/authorized_keys.d/devel`), so a key in `~/.ssh` on `/data` is
+  ignored. Prod repeats this policy and disables TCP, Unix-socket, agent and
+  tunnel forwarding (`10-iotgw-prod-auth.conf`).
+- **Console:** `root` and `devel` log in on the serial console with a password on
+  every image. Prod does not build without sha512crypt or yescrypt hashes and
+  has no login prompt on HDMI (`docs/OPERATIONS.md` §5).
 - **Admin elevation:** members of the `sudo` group get
   `ROLE=sysadm_r TYPE=sysadm_t` from `/etc/sudoers.d/10-iotgw-admin-selinux`;
   `newrole -r sysadm_r` re-authenticates through PAM. The serial console logs
@@ -311,7 +314,7 @@ kernel-hardening-checker -c /proc/config.gz -m verbose
 
 Over SSH from the host:
 ```bash
-ssh root@<device> 'zcat /proc/config.gz | kernel-hardening-checker -c - -m verbose'
+ssh devel@<device> 'zcat /proc/config.gz | kernel-hardening-checker -c - -m verbose'
 ```
 
 Run the check against a running device using the kernel's own `/proc/config.gz`.
@@ -333,6 +336,9 @@ Run the check against a running device using the kernel's own `/proc/config.gz`.
 ### System Audit (Lynis)
 
 Lynis performs comprehensive security audits of the running system.
+Prod does not ship Lynis (`packagegroup-iot-gw-admin`): run it on a dev image.
+Its score is a guide only, because dev and prod differ in kernel options, SSH
+policy, accounts and tools.
 
 **Quick Audit:**
 ```bash
@@ -415,7 +421,7 @@ by `iotgw-firewall.bb` and at runtime by `exposure-target.sh`.
 
 For the TPM roadmap, see [TPM Requirements](TPM_REQUIREMENTS.md).
 
-When `IOTGW_ENABLE_TPM_SLB9672=1`, the following TPM security components are included:
+When `IOTGW_ENABLE_TPM=1`, the following TPM security components are included:
 
 ### Device Policy (`iotgw-tpm-policy`)
 - Dedicated `iotgwtpm` system user/group for least-privilege TPM access
@@ -430,17 +436,14 @@ When `IOTGW_ENABLE_TPM_SLB9672=1`, the following TPM security components are inc
 
 ### TPM Crypto Providers
 
-Userspace integrations for PKCS#11/OpenSSL consumers, in every image with the TPM:
+Userspace integrations for PKCS#11/OpenSSL consumers, on the dev and desktop images:
 
 - `tpm2-pkcs11`
 - `tpm2-openssl`
 - `tpm2-tss-engine`
 
-Build-time gate: `IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS` follows `IOTGW_ENABLE_TPM`
-(on in every image); set it on its own only to diverge.
+Prod carries `tpm2-openssl` only when a TPM login mode needs it.
 
-Notes:
-- Gate is additive and only effective when `IOTGW_ENABLE_TPM_SLB9672=1`.
 - On OpenSSL 3 builds, provider-based integration is preferred; `openssl engine`
   output may stay minimal even when TPM crypto provider packages are installed.
 
@@ -452,11 +455,11 @@ Notes:
 
 ### Build-Time Enablement
 The Makefile composes `kas/tpm.yml` into every image: it composes the TPM
-layers and sets `IOTGW_ENABLE_TPM = "1"`, which enables the hardware profile and
-the crypto providers. OTA TPM mTLS (`IOTGW_ENABLE_OTA_TPM_MTLS`) and RAUC
-streaming with a TPM or PKCS#11 key (`IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"` or
-`"pkcs11"`) need TPM-backed device keys provisioned on the target and are
-separate opt-ins, off by default.
+layers and sets `IOTGW_ENABLE_TPM = "1"`, which enables the hardware profile and,
+on the dev and desktop images, the crypto providers. OTA TPM mTLS (`IOTGW_ENABLE_OTA_TPM_MTLS`) and RAUC
+streaming with the TPM key (`IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"`) need a
+TPM-backed device key provisioned on the target and are separate opt-ins, off by
+default.
 
 ---
 
@@ -466,7 +469,7 @@ separate opt-ins, off by default.
 
 Before deploying to production:
 
-- [ ] Dev/desktop only: set `IOTGW_ROOT_PASSWORD_HASH` and `IOTGW_DEVEL_PASSWORD_HASH` in `kas/local.yml` (layer default `*` = no password); a password changed on the device is lost at reboot (`/etc` is reset). Prod: root is `*` by recipe and the build enforces it; no account has a password
+- [ ] Set long, different root and devel passwords with `scripts/set-image-password.sh` (prod does not build without them) and create the SSH key with `scripts/ssh-key-init.sh`. The hashes are in the image and every bundle: do not distribute them. A password changed on the device is lost at reboot (`/etc` is reset)
 - [ ] Generate unique RAUC signing keys (per deployment/fleet)
 - [ ] Review and customize firewall rules
 - [ ] Confirm `igw_security_prod` is still in `IOTGW_KERNEL_FEATURES` (default on) if you override that variable
@@ -477,8 +480,9 @@ Before deploying to production:
 - [ ] Confirm reachability from a second host on every zone the device attaches to, over **both** IPv4 and IPv6 (`exposure-probe-host.sh`) — a device cannot prove its own reachability
 - [ ] Disable unused network services
 - [ ] Configure audit log forwarding (if applicable)
-- [ ] Prod has no administrator: its only login is the OTA operator `iotgw-ops` (key from `IOTGW_PROD_OPS_AUTH_KEYS_FILE`, `staff_t`, bundle staging and `rauc` only). Confirm the OTA channel is provisioned on the card (`/boot/iotgw/ota/` device certificate, `updater.conf`); OTA (automatic or by the operator) and reflash are the only administration paths (`docs/OPERATIONS.md` §5)
-- [ ] Build prod through `make prod` / `make bundle IMAGE=prod` so `kas/uboot-prod-hardening.yml` is composed; the prod hygiene gate fails any other composition (dev kernel fragments, missing `appliance_lockdown`)
+- [ ] Confirm the OTA channel is provisioned on the card (`/boot/iotgw/ota/` device certificate). `devel` installs bundles over SSH; the serial console and a reflash are the fallbacks (`docs/OPERATIONS.md` §5)
+- [ ] Build prod through `make prod` / `make bundle IMAGE=prod` so `kas/prod-hardening.yml` is composed; the prod hygiene gate fails any other composition (dev kernel fragments, missing `appliance_lockdown`)
+- [ ] Check the U-Boot environment lockdown on the board when prod's U-Boot changed ([U-Boot Hardening](UBOOT_HARDENING.md#production-lockdown-appliance_lockdown))
 - [ ] Review sysctl settings for your use case
 - [ ] Test OTA update rollback mechanism
 
