@@ -214,7 +214,7 @@ def main(argv):
     limit = len(license_counts) if args.all else min(args.top, len(license_counts))
     print("\n=== top %d license expressions ===" % limit)
     for expr, count in sorted(license_counts.items(),
-                              key=lambda kv: kv[1], reverse=True)[:limit]:
+                              key=lambda kv: (-kv[1], kv[0]))[:limit]:
         category, risk = classify_license(expr)
         mark = "  <<< %s" % category if risk == "HIGH" else ""
         print("  %4d  %s%s" % (count, expr, mark))

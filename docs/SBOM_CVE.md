@@ -179,7 +179,14 @@ Two traps:
 Useful flags: `--status <Patched|Ignored|Unpatched|*>`, `--top N`, `--all`.
 
 `make sbom-report` gives the license inventory, category tally, download-coverage
-gap (over *source* nodes only), and a HIGH-risk license review.
+gap (over *source* nodes only), and a HIGH-risk license review. The highest
+risk expression determines the package category. Equal counts in the
+license ranking are ordered alphabetically.
+
+The CVE comparison rejects duplicate IDs within a recipe so each status
+change is unambiguous. The kernel dyad check reports `no-dyad` when the
+file is missing, empty or contains only comments. Keep those IDs open
+for review.
 
 ## Same-build safety
 
@@ -187,8 +194,9 @@ Every image output shares one `IMAGE_NAME` stem, e.g.
 `iot-gw-image-dev-<machine>.rootfs-<BUILDNAME>`, alongside an un-dated
 `*.rootfs.*` symlink to the newest. The readers:
 
-- resolve the **dated** file (not the symlink), so the provenance line always
-  identifies the exact build;
+- resolve symlinks and select the latest **dated** report by its 14-digit
+  build stamp, even if an older file was copied or touched more recently.
+  Use `-i` to select a particular build or image variant;
 - run a same-build check and print `# WARNING:` lines when the selected scan is
   a copy (a required `.manifest`/`.testdata.json` companion is missing), its
   testdata `IMAGE_NAME` disagrees with the stem (mismatched pairing), or a
@@ -241,14 +249,12 @@ module is compiled, packaged, installed in the image, and one `modprobe` or one
 udev match away from being live. The bar for a kernel `not-applicable-config`
 is that **no object was produced in the build tree** for the affected source.
 
-**Scope rules for where metadata lives:**
-
-- recipe-wide facts (fixed-version, wrong-CPE, feature-off) → that recipe's
-  `.bbappend`;
-- distro-wide false positives true across all images → a distro include
-  (`conf/distro/include/iotgw-cve-ignores.inc`);
-- build-closure-only absence → image/product VEX or the triage record, **not** a
-  global recipe suppression.
+**Our own `CVE_STATUS`: none.** Since December 2026 the layer carries no
+dispositions of its own ([maintenance policy](CVE_APPLICABILITY.md#maintenance-policy));
+the only entries left are in the OpenSSH recipe copied from OE-Core. Known false
+matches therefore show up as open. If you add one, put it in that recipe's
+`.bbappend`; build-closure-only absence belongs in image VEX or the triage
+record, never in a recipe.
 
 **Preserve uncertainty.** Do not collapse a multi-row fan-out (one CVE emitted
 against many binary packages of the same source) into a single "newer version"

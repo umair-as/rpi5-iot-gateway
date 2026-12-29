@@ -69,9 +69,8 @@ def resolve_newest(deploy_glob):
     if not reals:
         die("no readable files match %s under the deploy tree. "
             "Pass -i explicitly or build an image first." % deploy_glob)
-    # (mtime, path) so an mtime tie is broken deterministically by path rather
-    # than by hash-seeded set iteration order.
-    return max(reals, key=lambda p: (os.path.getmtime(p), p))
+    # Touching or restoring an older scan must not change its build order.
+    return max(reals, key=lambda p: (_build_id(build_stem(p)) or "", p))
 
 
 def build_stem(path):

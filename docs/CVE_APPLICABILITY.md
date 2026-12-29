@@ -415,7 +415,7 @@ distro in this family replaces it and keeps everything above verbatim.
 | Vendor-branch semantics | **mainline-stable.** Fix boundaries are per stable branch; a fix reaching mainline is not a fix reaching ours. There is no vendor backport arithmetic to reason around |
 | Scanner set | `sbom-cve-check` over the SPDX image graph, target scope only. No second scanner is wired, so vulnerabilities inside vendored dependencies of a recipe are a known, unmeasured blind spot |
 | Generated kernel exclusion include | none; the kernel recipe includes OE-Core's generic `cve-exclusion.inc` only |
-| `CVE_STATUS` homes | per-recipe `.bbappend`; distro-wide `conf/distro/include/iotgw-cve-ignores.inc` (every entry `cpe:`-scoped) |
+| `CVE_STATUS` homes | none of our own since December 2026 ([maintenance policy](#maintenance-policy)); a new one goes in that recipe's `.bbappend` |
 | Mitigation inventory | [SECURITY.md](SECURITY.md), [THREAT_MODEL.md](THREAT_MODEL.md); on-target assertions in `scripts/security/exposure-target.sh`, off-device reachability in `scripts/security/exposure-probe-host.sh` — a device cannot prove its own external reachability |
 | Ledger and register | not yet created; until they exist, reachability, mitigation and risk-acceptance findings have no durable home and must not be forced into `CVE_STATUS` |
 
@@ -440,6 +440,12 @@ an earlier update. Prefer an upstream fix in the next planned refresh when
 exposure can wait. For each proposed downstream backport, explain the urgency,
 dependencies, rebuild and board validation cost, and when to remove it.
 Recheck carried patches on each pin move. Existing release checks still apply.
+
+Since December 2026 the layer carries no `CVE_STATUS` entries of its own and one
+CVE patch (curl CVE-2026-10536). Dispositions that only repeat upstream or mark an
+old fix cost upkeep at every pin move, so known false matches stay listed as open
+in a scan. python3 CVE-2025-15367 (POP3 command injection in `poplib`) is open and
+accepted: nothing in this layer uses `poplib`.
 
 Pins may be months old between milestones. If you deploy this project, run your
 own scan and update the pins yourself.

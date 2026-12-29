@@ -1,9 +1,4 @@
-# CVE_STATUS — CVE-2016-15024 refers to the unrelated doomsider/shadow project,
-# not the Linux shadow-utils suite shipped here (wrong-CPE match).
-# https://nvd.nist.gov/vuln/detail/CVE-2016-15024
-CVE_STATUS[CVE-2016-15024] = "cpe-incorrect: refers to the doomsider/shadow project, not shadow-utils"
-
-# Everything below is for the target only: shadow-native only runs the
+# Everything here is for the target only: shadow-native only runs the
 # build-time useradd, and an unchanged native recipe can share its sstate.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 

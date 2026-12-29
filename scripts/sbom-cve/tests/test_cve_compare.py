@@ -232,3 +232,16 @@ def test_cli_dyad_bad_version_exits_nonzero(vulns):
         capture_output=True, text=True)
     assert r.returncode != 0
     assert "not a kernel version" in r.stderr
+
+
+def test_duplicate_cve_cannot_hide_a_status_change():
+    data = report({KERNEL: {"CVE-2025-0001": ("Unpatched", "version-in-range")}})
+    data["package"][0]["issue"].append({"id": "CVE-2025-0001", "status": "Patched"})
+    with pytest.raises(SystemExit):
+        cve_compare.package_rows(data, KERNEL)
+
+
+def test_empty_dyad_is_missing_evidence(tmp_path):
+    cve = "CVE-2025-0001"
+    root = make_vulns(tmp_path, {cve: []})
+    assert cve_compare.dyad_verdict(root, "6.18.59", cve) == ("no-dyad", "")
