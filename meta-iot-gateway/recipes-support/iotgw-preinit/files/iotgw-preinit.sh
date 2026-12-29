@@ -337,10 +337,10 @@ if data_ok; then
     if [ ! -e /data/ota-tmp ] && [ ! -L /data/ota-tmp ]; then
         mkdir -m 0750 /data/ota-tmp >> "$LOG" 2>&1 && log "created /data/ota-tmp"
     fi
-    # The OTA operator account (prod) stages bundles here: group-writable for
-    # it, by name, so the ownership follows the account's fixed ID.
-    if [ -d /data/ota-tmp ] && [ ! -L /data/ota-tmp ] && getent group iotgw-ops >/dev/null 2>&1; then
-        chgrp iotgw-ops /data/ota-tmp >> "$LOG" 2>&1 && chmod 2770 /data/ota-tmp >> "$LOG" 2>&1
+    # devel stages bundles here: group-writable for it, by name, so the
+    # ownership follows the account's fixed ID. Not getent: not in the images.
+    if [ -d /data/ota-tmp ] && [ ! -L /data/ota-tmp ] && grep -q '^devel:' /etc/group; then
+        chgrp devel /data/ota-tmp >> "$LOG" 2>&1 && chmod 2770 /data/ota-tmp >> "$LOG" 2>&1
     fi
     if [ -d /data/ota-tmp ] && [ ! -L /data/ota-tmp ] && [ "$POLICY" = 1 ]; then
         relabel -R -F /data/ota-tmp || log "WARN: restorecon /data/ota-tmp failed"

@@ -5,8 +5,6 @@ LICENSE = "MIT"
 
 # Pull in common base
 require iot-gw-image-base.inc
-# Developer user account (devel + passwordless sudo); not in prod image
-require iotgw-dev-users.inc
 
 # Image features for development
 # NOTE: NOT using debug-tweaks (empty root password, insecure SSH) - secure-by-design
@@ -26,7 +24,6 @@ CORE_IMAGE_EXTRA_INSTALL += " \
     avahi-daemon \
     tmux \
     btop \
-    iotgw-dev-ssh-keys \
     iotgw-sudoers \
     ${@bb.utils.contains('DISTRO_FEATURES', 'opengl', 'mesa kmscube', '', d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_TPM','1',' libtss2-tcti-device','',d)} \

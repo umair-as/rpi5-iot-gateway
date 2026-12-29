@@ -25,7 +25,7 @@
 #
 #   # From host over SSH (no copy needed):
 #   cat scripts/lib/target-check.sh scripts/containers/rootless-acceptance-target.sh | ssh <gw> 'sudo bash -s'
-#   # Over SSH, root lands in staff_t, which may not read audit.log: the AVC
+#   # A root shell in staff_t may not read audit.log: the AVC
 #   # section then SKIPs by design. Run from the serial console (sysadm_t)
 #   # for an AVC result.
 #
@@ -104,7 +104,8 @@ say_info "payload image: $IMAGE${IMAGE_TAR:+ (loaded from $IMAGE_TAR)}"
 
 # ---------------------------------------------------------------------------
 section "1. Principal and subordinate ids"
-pw=$(getent passwd "$CTR_USER")
+# Not getent: prod does not install it.
+pw=$(grep "^$CTR_USER:" /etc/passwd)
 if [ -z "$pw" ]; then
     say_fail "principal $CTR_USER exists"
 else
@@ -115,7 +116,7 @@ else
     [ "$home" = "$CTR_HOME" ] && say_pass "home is $CTR_HOME" || say_fail "home is $home, expected $CTR_HOME"
     case "$shell" in */nologin|*/false) say_pass "shell is non-login ($shell)" ;; *) say_fail "shell is $shell (login shell)" ;; esac
 fi
-g=$(getent group "$CTR_USER" | cut -d: -f3)
+g=$(grep "^$CTR_USER:" /etc/group | cut -d: -f3)
 [ "$g" = "$CTR_GID" ] && say_pass "group $CTR_USER is gid $CTR_GID" || say_fail "group $CTR_USER gid is '${g:-absent}', expected $CTR_GID"
 for f in subuid subgid; do
     if grep -qx "$CTR_USER:$SUBID_BASE:$SUBID_COUNT" /etc/$f 2>/dev/null; then

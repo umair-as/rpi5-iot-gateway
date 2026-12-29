@@ -410,10 +410,14 @@ else
     kbd=$(printf '%s\n' "$sshd_eff" | awk '$1=="kbdinteractiveauthentication"{print $2}')
     root=$(printf '%s\n' "$sshd_eff" | awk '$1=="permitrootlogin"{print $2}')
     printf '    sshd: passwordauthentication=%s kbdinteractiveauthentication=%s permitrootlogin=%s\n' "$pw" "$kbd" "$root"
-    [ "$root" = "prohibit-password" ] || [ "$root" = "without-password" ] || [ "$root" = "no" ] \
-        && say_pass "root login is key-only ($root)" || say_fail "permitrootlogin=$root"
-    # Key-only on every tier (99-iotgw.conf): the account hashes that ship in
-    # the layer are for the console, sudo and newrole, never for the network.
+    [ "$root" = "no" ] && say_pass "no root login over SSH" || say_fail "permitrootlogin=$root (expected no)"
+    users=$(printf '%s\n' "$sshd_eff" | awk 'tolower($1)=="allowusers"{print $2}' | sort -u | tr '\n' ' ')
+    [ "$users" = "devel " ] && say_pass "only devel may log in" || say_fail "allowusers=${users:-(everyone)} (expected devel)"
+    keyfile=$(printf '%s\n' "$sshd_eff" | awk 'tolower($1)=="authorizedkeysfile"{$1=""; print substr($0,2)}')
+    [ "$keyfile" = "/etc/ssh/authorized_keys.d/%u" ] && say_pass "keys come from the verified root only" \
+        || say_fail "authorizedkeysfile=$keyfile (a key on writable /data would be accepted)"
+    # Key-only on every tier (99-iotgw.conf): the account passwords
+    # are for the console, sudo and newrole, never for the network.
     if [ "$pw" = no ] && [ "$kbd" = no ]; then
         say_pass "password and keyboard-interactive authentication off"
     else
@@ -474,7 +478,8 @@ fi
 if [ "$IMAGE_TIER" = prod ]; then
     leak=""
     for f in /usr/bin/node /usr/share/otbr-webui /usr/bin/nmap /usr/bin/iperf3 /usr/bin/gdb /usr/bin/strace \
-             /usr/bin/tcpdump /usr/bin/wireshark /etc/sysctl.d/95-iotgw-crash-debug.conf /home/devel; do
+             /usr/bin/tcpdump /usr/bin/wireshark /etc/sysctl.d/95-iotgw-crash-debug.conf \
+             /home/devel/.ssh/authorized_keys; do
         [ -e "$f" ] && leak="$leak $f"
     done
     [ -z "$leak" ] && say_pass "prod: no dev-only files present" || say_fail "prod: dev-only content present:$leak"

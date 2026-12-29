@@ -1,5 +1,4 @@
 podman:x:981:
-wireshark:x:982:
 netdev:x:983:
 edgehealth:x:984:
 systemd-network:x:985:
@@ -35,4 +34,3 @@ telegraf:x:971:
 influxdb:x:970:
 avahi-autoipd:x:969:
 iotgw-ctr:x:968:
-iotgw-ops:x:967:

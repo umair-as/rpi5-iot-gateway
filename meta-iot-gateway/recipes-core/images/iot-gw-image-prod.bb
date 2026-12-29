@@ -23,6 +23,7 @@ IOTGW_IMAGE_ADMIN_TOOLS = "0"
 # Core functionality only
 CORE_IMAGE_EXTRA_INSTALL += " \
     packagegroup-iot-gw-prod \
+    iotgw-sudoers-prod \
     ${@bb.utils.contains('IOTGW_ENABLE_OTBR','1',' otbr-rpi5','',d)} \
 "
 
@@ -45,50 +46,19 @@ IOTGW_AUDIT_RULE_IMMUTABLE = "2"
 # U-Boot without the lockdown (iotgw-rootfs.bbclass).
 IOTGW_PROD_HYGIENE_GATE = "1"
 
-# No password for root: "*" matches no password (pam_unix), so the serial
-# console, newrole and any PAM password path refuse it. sshd runs with UsePAM
-# yes and never inspects the hash, so only PermitRootLogin no (the prod sshd
-# drop-in) keeps root off the network. Prod has no administrator: it is
-# changed through OTA bundles (staged by the operator account below, or by
-# A/B fallback) and by reflash. "!" would behave identically for keys; "*"
-# is used so the account reads as "no password" rather than "locked".
-IOTGW_ROOT_PASSWORD_HASH = "*"
+# devel administers prod: SSH with its key, or the serial console with its
+# password. sudo asks for the password except for reboot and power-off
+# (iotgw-sudoers-prod); rauc install goes over D-Bus and needs no sudo. No
+# hardware, capture or container groups.
+IOTGW_DEVEL_GROUPS = "sudo,systemd-journal"
 
-# The OTA operator: the only login on prod. Key-only over SSH, lands in staff_t
-# (seusers), may stage a bundle in /data/ota-tmp, drive RAUC over D-Bus and
-# read the journal, and cannot elevate (no sudo entry, no password for
-# newrole). IDs are fixed in the distro tables. The key is part of the image
-# (AuthorizedKeysFile under /etc, 10-iotgw-prod-auth.conf), so an OTA update
-# rotates or revokes it; a prod image without a key has no administrative
-# path at all, so the build fails without one.
-IOTGW_PROD_OPS_AUTH_KEYS_FILE ?= ""
-EXTRA_USERS_PARAMS:append = " \
-    groupadd -f -g 967 iotgw-ops; \
-    useradd -u 967 -g 967 -G systemd-journal -d /home/iotgw-ops -m -s /bin/sh -K PASS_MAX_DAYS=99999 iotgw-ops; \
-    usermod -p '*' iotgw-ops; \
-"
-iotgw_rootfs_prod_ops_access() {
-    if [ -z "${IOTGW_PROD_OPS_AUTH_KEYS_FILE}" ] || [ ! -s "${IOTGW_PROD_OPS_AUTH_KEYS_FILE}" ]; then
-        bbfatal "prod: IOTGW_PROD_OPS_AUTH_KEYS_FILE must name a non-empty authorized_keys file (kas/local.yml)"
-    fi
-    # Root-owned, world-readable: sshd reads it as the account.
-    install -d -m 0755 ${IMAGE_ROOTFS}${sysconfdir}/ssh/authorized_keys.d
-    install -m 0644 "${IOTGW_PROD_OPS_AUTH_KEYS_FILE}" ${IMAGE_ROOTFS}${sysconfdir}/ssh/authorized_keys.d/iotgw-ops
-    grep -q '^ssh-' ${IMAGE_ROOTFS}${sysconfdir}/ssh/authorized_keys.d/iotgw-ops || bbfatal "prod: operator key file holds no public key"
-    # D-Bus: let the operator uid drive the installer. The shared policy file
-    # names only root and the updater; this account exists on prod alone.
-    install -d ${IMAGE_ROOTFS}${sysconfdir}/dbus-1/system.d
-    cat > ${IMAGE_ROOTFS}${sysconfdir}/dbus-1/system.d/de.pengutronix.rauc-iotgw-ops.conf <<EOF
-<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
- "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <policy user="iotgw-ops">
-    <allow send_destination="de.pengutronix.rauc"/>
-  </policy>
-</busconfig>
-EOF
+# Password login is for the serial console. No login prompt on the HDMI terminals.
+iotgw_rootfs_prod_no_vt_getty() {
+    install -d ${IMAGE_ROOTFS}${sysconfdir}/systemd/system
+    ln -snf /dev/null ${IMAGE_ROOTFS}${sysconfdir}/systemd/system/getty@.service
+    rm -f ${IMAGE_ROOTFS}${sysconfdir}/systemd/system/getty.target.wants/*getty@tty[0-9]*.service
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_ops_access;"
+ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_no_vt_getty;"
 
 # The device loads the compiled policy from /etc/selinux. The module store and
 # the .pp files only serve semodule, which prod does not ship. Runs after

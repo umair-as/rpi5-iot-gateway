@@ -28,7 +28,7 @@ type rauc_runtime_t;
 files_runtime_file(rauc_runtime_t)
 
 # Bundle staging directory (/data/ota-tmp, file_contexts.local): written by the
-# OTA operator and administrators, read by rauc_t. Its own type keeps the
+# devel and administrators, read by rauc_t. Its own type keeps the
 # operator away from RAUC's state (rauc_var_lib_t).
 type iotgw_ota_inbox_t;
 files_type(iotgw_ota_inbox_t)
@@ -305,8 +305,8 @@ optional_policy(`
 	can_exec(sysadm_t, rauc_exec_t)
 ')
 
-# The OTA operator over SSH (prod: the iotgw-ops account, staff_t) stages a
-# bundle and drives RAUC, nothing more: no elevation, no RAUC state, no keys.
+# devel over SSH (staff_t) stages a bundle and drives RAUC without sudo, nothing
+# more in this domain: no RAUC state, no keys.
 # The D-Bus daemon's own policy limits which uid may call the installer.
 optional_policy(`
 	gen_require(`

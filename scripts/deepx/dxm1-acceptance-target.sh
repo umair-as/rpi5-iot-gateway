@@ -18,7 +18,7 @@
 #
 #   # From host over SSH (no copy needed):
 #   ssh <gw> 'sudo bash -s' < scripts/deepx/dxm1-acceptance-target.sh
-#   # Over SSH, root lands in staff_t, which may not read audit.log: section 6
+#   # A root shell in staff_t may not read audit.log: section 6
 #   # then SKIPs by design. Run from the serial console (sysadm_t) for a
 #   # section 6 result.
 #

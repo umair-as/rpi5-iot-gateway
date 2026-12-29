@@ -1,5 +1,4 @@
-# Administrators: members of the `sudo` group (devel on dev/desktop images;
-# no account is in it on prod). Anything they run through sudo starts in
+# Administrators: members of the `sudo` group (devel, on every image). Anything they run through sudo starts in
 # sysadm_r:sysadm_t, the SELinux administrator domain, instead of inheriting
 # the login domain (staff_t/user_t), which may not manage the system.
 #
