@@ -10,12 +10,6 @@
 # matters is the trust-gate set baked into the control FDT.
 
 python do_iotgw_uboot_key_guard() {
-    # No-op when FIT signing is disabled entirely.
-    fit_signing = d.getVar('IOTGW_FIT_SIGNING') or '0'
-    if fit_signing != '1':
-        bb.debug(1, 'iotgw-uboot-prod-key-guard: IOTGW_FIT_SIGNING != 1, skipping.')
-        return
-
     # In u-boot recipe context IMAGE_BASENAME is usually unset, so also treat
     # prod-intent feature tokens as a production build signal.
     image_basename = d.getVar('IMAGE_BASENAME') or ''

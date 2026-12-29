@@ -36,7 +36,7 @@ def test_sign_fit_against_softhsm(fixture_fit, softhsm_dev_key):
         ["dumpimage", "-l", str(fixture_fit)],
         capture_output=True, text=True, check=True,
     )
-    assert "sha256,rsa2048:iotgw-fit-softhsm-dev" in out.stdout
+    assert "sha256,rsa4096:iotgw-fit-softhsm-dev" in out.stdout
     assert "Sign value:" in out.stdout
 
 

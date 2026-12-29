@@ -42,6 +42,17 @@ KERNEL_CLASSES:append = " kernel-fit-extra-artifacts"
 DEPENDS += "u-boot-tools-native"
 UBOOT_FDT_ADD_PUBKEY ?= "${STAGING_BINDIR_NATIVE}/fdt_add_pubkey"
 
+# Track the trusted certificates by content: a new key under the same name must
+# rebuild the trust anchor.
+def iotgw_fit_trust_certs(d):
+    roots = (('IOTGW_FIT_TRUST_FILE_KEY', 'UBOOT_SIGN_KEYDIR', 'UBOOT_SIGN_KEYNAME'),
+             ('IOTGW_FIT_TRUST_YK_KEY', 'IOTGW_FIT_YK_KEYDIR', 'IOTGW_FIT_YK_KEYNAME'),
+             ('IOTGW_FIT_TRUST_SOFTHSM_KEY', 'IOTGW_FIT_SOFTHSM_KEYDIR', 'IOTGW_FIT_SOFTHSM_KEYNAME'))
+    certs = ['%s/%s.crt' % (d.getVar(keydir), d.getVar(name))
+             for trust, keydir, name in roots if d.getVar(trust) == '1' and d.getVar(keydir)]
+    return ' '.join('%s:%s' % (c, os.path.exists(c)) for c in certs)
+do_deploy[file-checksums] += "${@iotgw_fit_trust_certs(d)}"
+
 # Raspberry Pi firmware passes a runtime-prepared DTB to U-Boot. Inject FIT
 # public keys into the deployed firmware DTBs so U-Boot's control FDT exposes
 # /signature and enforces FIT config signatures on target.

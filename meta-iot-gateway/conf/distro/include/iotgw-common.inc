@@ -96,13 +96,12 @@ BBMASK:append = "${@'' if bb.utils.to_boolean(d.getVar('IOTGW_ENABLE_OBSERVABILI
 
 # FIT signing algorithms (control-DTB pubkey injection + FIT config signature).
 FIT_HASH_ALG = "sha256"
-FIT_SIGN_ALG = "rsa2048"
+FIT_SIGN_ALG = "rsa4096"
 FIT_GENERATE_KEYS = "0"
 
-# Signing is REQUIRED. Default ON; iotgw-fit-signing-guard.bbclass hard-fails
-# the build if this is off or no operator signing key is usable.
-IOTGW_FIT_SIGNING ?= "1"
-UBOOT_SIGN_ENABLE = "${@bb.utils.contains('IOTGW_FIT_SIGNING','1','1','0',d)}"
+# Signing is REQUIRED: there is no switch. iotgw-fit-signing-guard.bbclass
+# hard-fails the build if no operator signing key is usable.
+UBOOT_SIGN_ENABLE = "1"
 
 # FIT DTB trust roots (see kas/local.yml.example fit_dtb_*_trust blocks for the
 # rotation pattern). Read by the kernel recipe, which injects the public keys

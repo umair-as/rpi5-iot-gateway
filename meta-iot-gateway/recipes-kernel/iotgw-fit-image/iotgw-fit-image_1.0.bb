@@ -33,7 +33,7 @@ FIT_CONF_DEFAULT_DTB = "bcm2712-rpi-5-b.dtb"
 # The control-DTB public key that verifies this FIT at boot is injected into
 # the deployed board DTB by linux-iotgw-mainline's do_deploy, using the
 # same UBOOT_SIGN key material. FIT_HASH_ALG / FIT_SIGN_ALG come from the
-# fitflow config (sha256 / rsa2048).
+# fitflow config (sha256 / rsa4096).
 FIT_KERNEL_SIGN_ENABLE  = "${UBOOT_SIGN_ENABLE}"
 FIT_KERNEL_SIGN_KEYNAME = "${UBOOT_SIGN_KEYNAME}"
 FIT_KERNEL_SIGN_KEYDIR  = "${UBOOT_SIGN_KEYDIR}"

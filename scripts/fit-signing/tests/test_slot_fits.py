@@ -47,7 +47,7 @@ def run(cmd, **kw):
 
 def make_key(keydir: pathlib.Path, name: str) -> None:
     keydir.mkdir(exist_ok=True)
-    run(["openssl", "genrsa", "-out", keydir / f"{name}.key", "2048"])
+    run(["openssl", "genrsa", "-out", keydir / f"{name}.key", "4096"])
     run(["openssl", "req", "-batch", "-new", "-x509", "-key", keydir / f"{name}.key",
          "-out", keydir / f"{name}.crt", "-days", "1", "-subj", f"/CN={name}"])
 
@@ -89,7 +89,7 @@ def make_fit(work: pathlib.Path, out: pathlib.Path, args: str, keydir: pathlib.P
     run(["dtc", "-I", "dts", "-O", "dtb", "-o", work / "slot.dtb", work / "chosen.dts"])
     run(["fdtput", "-t", "s", work / "slot.dtb", "/chosen", "bootargs", args])
     (work / "kernel.bin").write_bytes(b"\x00KERNEL" * 512)
-    sig = (f'signature-1 {{ algo = "sha256,rsa2048"; key-name-hint = "{key}"; '
+    sig = (f'signature-1 {{ algo = "sha256,rsa4096"; key-name-hint = "{key}"; '
            f'sign-images = {sign_images}; }};')
     confs = f'conf-1 {{ kernel = "kernel-1"; fdt = "fdt-1"; {sig} }};'
     if two_configs:
@@ -176,7 +176,7 @@ def do_check(bench, checker, anchor_keys=("dev",), trust_keys=None):
     work.mkdir(exist_ok=True)
     got = slot_fits.anchor_from_archive(archive, "bcm2712-rpi-5-b.dtb", work)
     return slot_fits.check(slots(bench), got, list(trust_keys or anchor_keys),
-                           "sha256,rsa2048", 2048, checker, slot_fits.DEFAULT_GATE)
+                           "sha256,rsa4096", 4096, checker, slot_fits.DEFAULT_GATE)
 
 
 # ------------------------------------------------------------------- checks
@@ -282,7 +282,7 @@ def prof_signer(bench, calls: list, fail_on: str = None, mutate: bool = False):
 
 def do_sign(bench, checker, sign_one, anchor_keys=("prof",), force=False):
     anchor = make_anchor(bench["anchors"], bench["keydir"], list(anchor_keys))
-    return slot_fits.sign(slots(bench), anchor, list(anchor_keys), "sha256,rsa2048", 2048,
+    return slot_fits.sign(slots(bench), anchor, list(anchor_keys), "sha256,rsa4096", 4096,
                           key_name="prof", sign_one=sign_one, checker=checker,
                           gate_path=slot_fits.DEFAULT_GATE, force=force,
                           manifest=bench["deploy"] / f"{IMAGE}.slot-fits.signed")
@@ -626,7 +626,7 @@ def stubbed(tmp_path, monkeypatch):
 
 
 def stub_sign(slots, sign_one, manifest=None):
-    return slot_fits.sign(slots, pathlib.Path("anchor"), ["k"], "sha256,rsa2048", 2048,
+    return slot_fits.sign(slots, pathlib.Path("anchor"), ["k"], "sha256,rsa4096", 4096,
                           "prof", sign_one, "checker", pathlib.Path("gate"),
                           manifest=manifest)
 
@@ -788,7 +788,7 @@ def gate_files(tmp_path_factory):
     ("anchor --dtb a_good --keys good", None),
     ("anchor --dtb a_optional --keys good", "must be 'conf'"),
     ("anchor --dtb a_empty --keys good", "no /signature/key-"),
-    ("anchor --dtb a_good --keys good --algo sha256,rsa4096 --bits 4096", "algo="),
+    ("anchor --dtb a_good --keys good --algo sha256,rsa2048 --bits 2048", "algo="),
     ("anchor --dtb a_other --keys good", "key-good is enabled but absent"),
     ("anchor --dtb a_good --keys good other", "key-other is enabled but absent"),
     ("anchor --dtb a_two_any --keys good", "not an enabled trust root"),
@@ -807,7 +807,7 @@ def test_fit_gate(gate_files, cmd, error):
     bad one for its own reason. A gate that wrongly passes stops no build."""
     argv = [str(gate_files.get(a, a)) for a in cmd.split()]
     if argv[0] == "anchor" and "--algo" not in argv:
-        argv += ["--algo", "sha256,rsa2048", "--bits", "2048"]
+        argv += ["--algo", "sha256,rsa4096", "--bits", "4096"]
     if argv[0] == "fit":
         argv += ["--checker", require_uboot_tool("fit_check_sign")]
     r = subprocess.run([sys.executable, slot_fits.DEFAULT_GATE, *argv], capture_output=True, text=True,
