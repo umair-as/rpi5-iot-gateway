@@ -19,10 +19,6 @@ DISTRO_VERSION ?= "${VENDOR_SHORT_NAME}.${IOTGW_VERSION}"
 # Default codename for this product line (override in CI if desired)
 DISTRO_CODENAME ?= "rpi5"
 
-# Cross-recipe CVE_STATUS (SELinux userspace fan-out). Recipe-wide false
-# positives live in per-recipe bbappends; this include is only for dispositions
-# that span many recipes of one project. Harmless outside the CVE/SBOM flow.
-require conf/distro/include/iotgw-cve-ignores.inc
 # CVE database revisions (weak defaults; inert outside the CVE/SBOM flow).
 require conf/distro/include/iotgw-cve-db.inc
 

@@ -28,8 +28,13 @@ def package_rows(data, package):
     if len(hits) != 1:
         die("expected exactly one package %r in report, found %d"
             % (package, len(hits)))
-    return {i["id"]: (i.get("status", ""), i.get("detail", ""))
-            for i in hits[0].get("issue", [])}
+    rows = {}
+    for issue in hits[0].get("issue", []):
+        cve = issue["id"]
+        if cve in rows:
+            die("duplicate CVE %s in package %s" % (cve, package))
+        rows[cve] = (issue.get("status", ""), issue.get("detail", ""))
+    return rows
 
 
 def cve_sort_key(cve):
@@ -125,6 +130,8 @@ def dyad_verdict(vulns_dir, target, cve):
             intro = (fields[0], fields[1])
             fixed = fields[2] != "0" and contains(target, fields[2])
             fixed_by_intro[intro] = fixed_by_intro.get(intro, False) or fixed
+    if not pairs:
+        return "no-dyad", ""
     evidence = " ".join("%s->%s" % p for p in pairs)
     still_open = any(not fixed and (version == "0" or contains(target, version))
                      for (version, _), fixed in fixed_by_intro.items())

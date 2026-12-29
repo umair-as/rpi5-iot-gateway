@@ -192,3 +192,12 @@ def test_sbom_reader_strict_fails_on_missing_companion(tmp_path):
         capture_output=True, text=True)
     assert r.returncode != 0
     assert "WARNING" in r.stderr
+
+
+def test_newest_uses_build_stamp_even_when_old_report_is_touched(tmp_path):
+    old = tmp_path / (LINK_STEM + "-20260724070000" + cohort.CVE_JSON_SUFFIX)
+    new = tmp_path / (LINK_STEM + "-20260724080000" + cohort.CVE_JSON_SUFFIX)
+    old.touch()
+    new.touch()
+    os.utime(new, (1000, 1000))
+    assert cohort.resolve_newest(str(tmp_path / "*.json")) == str(new)

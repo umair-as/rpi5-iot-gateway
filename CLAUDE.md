@@ -20,6 +20,8 @@ Repo-local skills in `.claude/skills/` — invoke when the task fits:
 - `yocto-worktree` — isolated worktrees for subagent/parallel builds: `kas/local.yml` seeding, shared-cache verification, branch rename-before-PR, locked-worktree cleanup
 - `prebuild-gate` — run `make preflight` before any image build: maps changed paths to the cheapest check (policy source check, fragment gate, boot-script tests, do_patch, refpolicy compile, kernel configure, parse)
 - `ota-bench-test` — operator-invoked only: OTA-only bench test of a new bundle (baseline, local install, recovery, streaming, tampered-bundle rejection) with a results log
+- `cve-triage-remediation` — triage findings of an SBOM/CVE scan with evidence
+  from a source other than the scanner; proposes, the operator decides
 - `pr-ready` — operator-invoked only: finished branch to open PR (on-target gate, `make test` + `make preflight`, diff and commit hygiene, independent review, terse PR body with a Learn/Guard/Review/Score Workflow section)
 
 Three repo-local subagents in `.claude/agents/`:

@@ -87,27 +87,13 @@ repos:
   # declares LAYERSERIES_COMPAT "wrynose". Return to the wrynose branch once it
   # carries that refpolicy. This is the last wrynose-compatible master commit:
   # master moved to LAYERSERIES_COMPAT "blacksail" right after it, so later
-  # wrynose-branch fixes are carried below as verbatim upstream patches.
+  # wrynose-branch fixes are not in it (the seunshare CVEs among them; no image
+  # builds selinux-sandbox).
   meta-selinux:
     url: https://git.yoctoproject.org/meta-selinux
     branch: master
     commit: 7351443c6579671bcf048817438f1740ad23eaab
     patches:
-      # seunshare CVE-2026-59676/59677 from the wrynose branch: CVE_STATUS for
-      # the components that do not build seunshare, and the selinux-sandbox fix.
-      # Drop these when the pin returns to the wrynose branch.
-      0001-cve-2026-59676-status:
-        repo: rpi5-iot-gw
-        path: patches/meta-selinux/0001-selinux-ignore-CVE-2026-59676-in-components-excludin.patch
-      0002-cve-2026-59677-status:
-        repo: rpi5-iot-gw
-        path: patches/meta-selinux/0002-selinux-ignore-CVE-2026-59677-in-components-excludin.patch
-      0003-selinux-sandbox-cve-2026-59676:
-        repo: rpi5-iot-gw
-        path: patches/meta-selinux/0003-selinux-sandbox-fix-CVE-2026-59676.patch
-      0004-selinux-sandbox-cve-2026-59677:
-        repo: rpi5-iot-gw
-        path: patches/meta-selinux/0004-selinux-sandbox-fix-CVE-2026-59677.patch
       # Build-host independence: label the image against its own policy, not
       # the policy loaded on the build host (fails on SELinux-enforcing hosts).
       0005-selinux-image-validate-contexts:
