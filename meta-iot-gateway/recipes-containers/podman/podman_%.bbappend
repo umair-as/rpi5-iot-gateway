@@ -39,6 +39,10 @@ CVE_STATUS[CVE-2022-2739] = "not-applicable-platform: RHEL 7 Extras podman 1.6.4
 # an explicit enable is not undone by a preset).
 SYSTEMD_AUTO_ENABLE:${PN} = "disable"
 
+# netavark programs nftables directly (containers.conf firewall_driver), and the
+# kernel has no legacy x_tables engine for the iptables tools to use.
+RDEPENDS:${PN}:remove = "iptables"
+
 # No docker compatibility shim: the `docker` wrapper script, its profile.d
 # aliases and the user-tmpfiles entry that links a docker.sock into every
 # user's runtime directory serve interactive use only, and the tmpfiles entry

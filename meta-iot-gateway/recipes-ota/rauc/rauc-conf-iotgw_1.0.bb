@@ -25,13 +25,8 @@ SRC_URI += " \
 S = "${UNPACKDIR}"
 
 IOTGW_RAUC_STREAMING_KEY_MODE ?= "file"
-IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "file"
-IOTGW_RAUC_PKCS11_USES_TPM2 ?= "0"
-IOTGW_RAUC_STREAMING_TLS_KEY = "${@{'pkcs11': d.getVar('IOTGW_RAUC_PKCS11_TLS_KEY') or '', 'tpm': d.getVar('IOTGW_OTA_TPM_KEY_URI') or ''}.get(d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE'), '/etc/ota/device.key')}"
-IOTGW_RAUC_STREAMING_TLS_CERT = "${@d.getVar('IOTGW_OTA_TPM_CERT') if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm' else '/etc/ota/device.crt'}"
-# Slot type of the two root slots. Runtime dm-verity: the slot receives the
-# ext4+hash-tree image, which RAUC has to write as an opaque `raw` block image.
-IOTGW_RAUC_ROOTFS_SLOT_TYPE = "raw"
+IOTGW_RAUC_STREAMING_TLS_KEY = "${@d.getVar('IOTGW_OTA_TPM_KEY_URI') if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm' else '/etc/ota/device.key'}"
+IOTGW_RAUC_STREAMING_TLS_CERT = "${@d.getVar('IOTGW_OTA_TPM_CERT') if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm' else '/etc/ota/device.crt'}"
 # No encryption defaults are declared here. The single canonical decision and
 # its crypt/verity mapping live in the distro include; this recipe reads the
 # same IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE the bundle producer reads, so the
@@ -54,34 +49,16 @@ IOTGW_RAUC_ALLOWED_SIGNER_CNS ?= ""
 IOTGW_RAUC_CHECK_PURPOSE ?= ""
 
 do_install() {
-    if [ "${IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE}" = "pkcs11" ] && [ "${IOTGW_RAUC_PKCS11_USES_TPM2}" = "1" ]; then
-        case "${IOTGW_RAUC_STREAMING_TLS_KEY}" in
-            *"module-path="*)
-                echo "ERROR: TPM2 PKCS#11 streaming key URI must not include module-path when PKCS11_MODULE_PATH service env is used." >&2
-                echo "       Current: ${IOTGW_RAUC_STREAMING_TLS_KEY}" >&2
-                exit 1
-                ;;
-        esac
-        case "${IOTGW_RAUC_STREAMING_TLS_KEY}" in
-            *"pin-source=file:/etc/ota/pkcs11-pin"*|*"pin-value="*) ;;
-            *)
-                echo "ERROR: TPM2 PKCS#11 streaming key URI must include pin-source=file:/etc/ota/pkcs11-pin (preferred) or pin-value=<PIN>." >&2
-                echo "       Current: ${IOTGW_RAUC_STREAMING_TLS_KEY}" >&2
-                exit 1
-                ;;
-        esac
-    fi
-
     case "${IOTGW_RAUC_STREAMING_KEY_MODE}" in
-        file|tpm|pkcs11) ;;
-        *) bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE must be file, tpm or pkcs11, not '${IOTGW_RAUC_STREAMING_KEY_MODE}'." ;;
+        file|tpm) ;;
+        *) bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE must be file or tpm, not '${IOTGW_RAUC_STREAMING_KEY_MODE}'." ;;
     esac
 
     # An image that asks for the TPM key but cannot use it would refuse every
     # streaming install, so stop here instead of falling back to the file key.
-    if [ "${IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE}" = "tpm" ]; then
-        if [ "${IOTGW_ENABLE_TPM_SLB9672}" != "1" ] || [ "${IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS}" != "1" ]; then
-            bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE = \"tpm\" needs IOTGW_ENABLE_TPM_SLB9672 = \"1\" and IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS = \"1\" (kas/tpm.yml)."
+    if [ "${IOTGW_RAUC_STREAMING_KEY_MODE}" = "tpm" ]; then
+        if [ "${IOTGW_ENABLE_TPM}" != "1" ]; then
+            bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE = \"tpm\" needs IOTGW_ENABLE_TPM = \"1\" (kas/tpm.yml)."
         fi
         if [ "${IOTGW_NEED_TPM_POLICY}" != "1" ]; then
             bbfatal "IOTGW_RAUC_STREAMING_KEY_MODE = \"tpm\" needs IOTGW_NEED_TPM_POLICY = \"1\": the ota user must be in the iotgwtpm group."
@@ -101,7 +78,6 @@ do_install() {
     sed -e "s|@COMPATIBLE@|${RAUC_BUNDLE_COMPATIBLE}|g" \
         -e "s|@TLS_KEY@|${IOTGW_RAUC_STREAMING_TLS_KEY}|g" \
         -e "s|@TLS_CERT@|${IOTGW_RAUC_STREAMING_TLS_CERT}|g" \
-        -e "s|@ROOTFS_SLOT_TYPE@|${IOTGW_RAUC_ROOTFS_SLOT_TYPE}|g" \
         -e "s|@BUNDLE_FORMATS@|${IOTGW_RAUC_BUNDLE_FORMATS}|g" \
         ${UNPACKDIR}/iotgw-system.conf > ${D}${sysconfdir}/rauc/system.conf
 

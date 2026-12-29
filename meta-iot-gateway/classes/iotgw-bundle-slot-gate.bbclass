@@ -31,9 +31,8 @@ do_configure[file-checksums] += "${IOTGW_SLOT_FITS}:True ${IOTGW_FIT_GATE}:True"
 python __anonymous() {
     image = d.getVar('IOTGW_BUNDLE_SLOT_IMAGE')
     deploy = d.getVar('DEPLOY_DIR_IMAGE')
-    names = ['%s.fitImage-a' % image, '%s.fitImage-b' % image, '%s.ext4.verity-params' % image]
-    if d.getVar('IOTGW_RAUC_UPDATE_BOOTFILES') == '1':
-        names.append(d.getVar('IOTGW_RAUC_BOOTFILES_SOURCE_FILE'))
+    names = ['%s.fitImage-a' % image, '%s.fitImage-b' % image, '%s.ext4.verity-params' % image,
+             'bootfiles-fit.tar.gz']
     d.appendVarFlag('do_configure', 'file-checksums',
                     ' ' + ' '.join('%s/%s:False' % (deploy, n) for n in names))
 }
@@ -41,16 +40,13 @@ python __anonymous() {
 python iotgw_bundle_slot_gate() {
     import os
     import subprocess
-    if d.getVar('IOTGW_RAUC_UPDATE_BOOTFILES') != '1':
-        bb.fatal("bundle slot gate: the bundle ships no bootfiles archive, so there is no "
-                 "shipped trust anchor to check the slot FITs against")
     bundle = d.getVar('BUNDLE_DIR')
     image = d.getVar('IOTGW_BUNDLE_SLOT_IMAGE')
     keys = iotgw_fit_gate_trusted(d)
     sign_alg = d.getVar('FIT_SIGN_ALG')
     cmd = ['python3', d.getVar('IOTGW_SLOT_FITS'), 'check',
            '--image', image, '--deploy-dir', d.getVar('DEPLOY_DIR_IMAGE'),
-           '--archive', os.path.join(bundle, d.getVar('IOTGW_RAUC_BOOTFILES_BUNDLE_FILE')),
+           '--archive', os.path.join(bundle, 'bootfiles-fit.tar.gz'),
            '--anchor-member', d.getVar('IOTGW_FIT_ANCHOR_DTB'),
            '--keys'] + keys + [
            '--algo', '%s,%s' % (d.getVar('FIT_HASH_ALG'), sign_alg),

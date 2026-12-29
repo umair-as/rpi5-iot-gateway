@@ -191,14 +191,17 @@ do_install() {
     sed -i 's/@IOTGW_WIFI_ROUTE_METRIC@/${IOTGW_WIFI_ROUTE_METRIC}/' \
         ${D}${sysconfdir}/systemd/network/25-wlan0.network
 
-    # Enable the wlan0 wpa_supplicant instance. Template instances are not
-    # reachable by the enable-only preset-all used in this flow, so ship the
-    # multi-user.target.wants symlink directly. (wpa_at holds the template base
-    # so the template unit name is never written as a contiguous literal.)
+    # Enable the wlan0 wpa_supplicant instance, only when a network is
+    # configured. Template instances are not reachable by the enable-only
+    # preset-all used in this flow, so ship the multi-user.target.wants symlink
+    # directly. (wpa_at holds the template base so the template unit name is
+    # never written as a contiguous literal.)
     wpa_at="wpa_supplicant@"
-    install -d ${D}${sysconfdir}/systemd/system/multi-user.target.wants
-    ln -sf ${systemd_system_unitdir}/${wpa_at}.service \
-        ${D}${sysconfdir}/systemd/system/multi-user.target.wants/${wpa_at}${IOTGW_WIFI_IFACE}.service
+    if [ -n "${IOTGW_WIFI_NETWORKS}${IOTGW_WIFI_SSID}" ]; then
+        install -d ${D}${sysconfdir}/systemd/system/multi-user.target.wants
+        ln -sf ${systemd_system_unitdir}/${wpa_at}.service \
+            ${D}${sysconfdir}/systemd/system/multi-user.target.wants/${wpa_at}${IOTGW_WIFI_IFACE}.service
+    fi
 
     # wpa_supplicant per-interface conf (0600 — carries the PSK).
     install -d -m 0755 ${D}${sysconfdir}/wpa_supplicant

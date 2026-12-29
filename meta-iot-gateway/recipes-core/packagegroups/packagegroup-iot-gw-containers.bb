@@ -24,7 +24,6 @@ IOTGW_CONTAINER_RUNTIME_PACKAGES ?= " \
     passt \
     catatonit \
     tzdata-core \
-    packagegroup-iot-gw-containers-ops \
     container-host-config \
     iotgw-ctr-user \
 "

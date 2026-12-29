@@ -30,12 +30,14 @@ IMAGE_FEATURES += " \
 # Desktop profile can override this to "0" if VT keyboard setup is required.
 IOTGW_DISABLE_VCONSOLE_SETUP ?= "1"
 
-# Keep upstream RAUC mark-good flow enabled.
-IOTGW_DISABLE_RAUC_MARK_GOOD ?= "0"
 IOTGW_AUDIT_RULE_IMMUTABLE ?= "1"
 
 # Desktop profile can include splash
 IMAGE_FEATURES:append:desktop = " splash"
+
+# Diagnostic and maintenance tools (packagegroup-iot-gw-admin). Prod leaves them
+# out and sets this to "0".
+IOTGW_IMAGE_ADMIN_TOOLS ?= "1"
 
 # Common packages across all variants. packagegroup-iot-gw-security (sysctl
 # hardening, module blacklist, core-dump/limits policy, tmpfs mount options,
@@ -50,7 +52,7 @@ IMAGE_FEATURES:append:desktop = " splash"
 CORE_IMAGE_EXTRA_INSTALL += " \
     packagegroup-iot-gw-base \
     ${@bb.utils.contains('IOTGW_ENABLE_DEEPX_DXM1', '1', 'packagegroup-iot-gw-deepx', '', d)} \
-    packagegroup-iot-gw-hwtools \
+    ${@bb.utils.contains('IOTGW_IMAGE_ADMIN_TOOLS', '1', 'packagegroup-iot-gw-admin', '', d)} \
     packagegroup-iot-gw-apps \
     packagegroup-iot-gw-selinux \
     packagegroup-iot-gw-containers \

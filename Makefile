@@ -36,7 +36,7 @@ DEEPX_KAS                ?= kas/deepx.yml
 # The board carries the SLB9672 TPM: every image composes the TPM layers.
 TPM_KAS                  ?= kas/tpm.yml
 DESKTOP_KAS              ?= kas/desktop.yml
-UBOOT_PROD_HARDENING_KAS ?= kas/uboot-prod-hardening.yml
+PROD_HARDENING_KAS ?= kas/prod-hardening.yml
 FIT_RELEASE_TRUST_KAS    ?= kas/fit-release-trust.yml
 CVE_KAS                  ?= kas/cve.yml
 
@@ -53,7 +53,7 @@ CVE_KAS                  ?= kas/cve.yml
 STACK_base    = $(BASE):$(TPM_KAS):$(DEEPX_KAS)
 STACK_dev     = $(BASE):$(TPM_KAS):$(DEEPX_KAS)
 STACK_desktop = $(BASE):$(TPM_KAS):$(DESKTOP_KAS)
-STACK_prod    = $(BASE):$(TPM_KAS):$(UBOOT_PROD_HARDENING_KAS):$(FIT_RELEASE_TRUST_KAS)
+STACK_prod    = $(BASE):$(TPM_KAS):$(PROD_HARDENING_KAS):$(FIT_RELEASE_TRUST_KAS)
 empty :=
 space := $(empty) $(empty)
 IMAGES  := base dev desktop prod

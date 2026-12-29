@@ -11,17 +11,13 @@ RDEPENDS:${PN} = " \
     iotgw-bootstage \
     sudo \
     systemd-networkd \
-    systemd-analyze \
     systemd-extra-utils \
-    lynis \
     ota-certs \
     iotgw-boot-guard-bootfiles-update \
     ${@bb.utils.contains('IOTGW_ENABLE_PSTORE_PERSIST_EFFECTIVE','1',' iotgw-pstore-persist','',d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_CRASH_DEBUG_DEV','1',' iotgw-crash-debug-sysctl','',d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG','1',' iotgw-systemd-watchdog','',d)} \
-    ${@bb.utils.contains('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE','pkcs11',' %s' % (d.getVar('IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES') or ''),'',d)} \
-    ${@bb.utils.contains('IOTGW_ENABLE_TPM_SLB9672','1',' cryptsetup','',d)} \
-    ${@bb.utils.contains('IOTGW_ENABLE_TPM_SLB9672','1',' iotgw-tpm-policy tpm-ops iotgw-tpm-health','',d)} \
+    ${@bb.utils.contains('IOTGW_ENABLE_TPM','1',' cryptsetup iotgw-tpm-policy tpm-ops iotgw-tpm-health','',d)} \
     ${@bb.utils.contains('IOTGW_ENABLE_ENCRYPTED_STORE_DEV','1',' iotgw-encrypted-store','',d)} \
 "
 

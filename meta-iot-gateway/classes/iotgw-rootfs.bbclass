@@ -82,6 +82,9 @@ IOTGW_PROD_FORBIDDEN_PATHS ??= " \
     ${sysconfdir}/systemd/system/multi-user.target.wants/podman.service \
     ${bindir}/slirp4netns ${bindir}/docker \
     ${sbindir}/mosquitto ${bindir}/mosquitto ${systemd_system_unitdir}/mosquitto.service \
+    ${bindir}/lynis ${bindir}/socat ${bindir}/rsync ${bindir}/spidev_test \
+    ${bindir}/python3 ${bindir}/sesearch ${sbindir}/semanage ${bindir}/audit2allow \
+    ${bindir}/rpi-eeprom-update \
     /root/.ssh/authorized_keys \
 "
 # GL userspace above: the headless build keeps DISTRO_FEATURES opengl so the
@@ -119,17 +122,17 @@ iotgw_rootfs_prod_hygiene() {
         bbfatal "prod hygiene: firewall admits tcp/80 (OTBR web UI rule) in a prod image"
     fi
     if grep -qsE '^[[:space:]]*(psk|sae_password|password)=' ${IMAGE_ROOTFS}${sysconfdir}/wpa_supplicant/*.conf; then
-        bbfatal "prod hygiene: Wi-Fi key in a prod image (kas/uboot-prod-hardening.yml not in the composition?)"
+        bbfatal "prod hygiene: Wi-Fi key in a prod image (kas/prod-hardening.yml not in the composition?)"
     fi
     # Kernel and U-Boot are one recipe per composition and read these two
     # variables from the global datastore, the same values this image sees.
     # The dev fragments and the lockdown token are decided by the kas
-    # composition (kas/uboot-prod-hardening.yml), not by this recipe, so a
+    # composition (kas/prod-hardening.yml), not by this recipe, so a
     # prod image from the wrong composition is caught here.
     local f
     for f in igw_observability_dev igw_crash_debug_dev igw_btf_core_dev; do
         case " $(echo "${IOTGW_KERNEL_FEATURES}" | tr ',' ' ') " in
-            *" $f "*) bbfatal "prod hygiene: dev kernel fragment $f in IOTGW_KERNEL_FEATURES (kas/uboot-prod-hardening.yml not in the composition?)" ;;
+            *" $f "*) bbfatal "prod hygiene: dev kernel fragment $f in IOTGW_KERNEL_FEATURES (kas/prod-hardening.yml not in the composition?)" ;;
         esac
     done
     if [ "${IOTGW_ENABLE_BTF_CORE_DEV}" = "1" ]; then
@@ -138,7 +141,7 @@ iotgw_rootfs_prod_hygiene() {
     for f in appliance_lockdown fit_enforce; do
         case " ${IOTGW_UBOOT_FEATURES} " in
             *" $f "*) ;;
-            *) bbfatal "prod hygiene: IOTGW_UBOOT_FEATURES lacks $f (kas/uboot-prod-hardening.yml not in the composition?)" ;;
+            *) bbfatal "prod hygiene: IOTGW_UBOOT_FEATURES lacks $f (kas/prod-hardening.yml not in the composition?)" ;;
         esac
     done
 }
@@ -361,18 +364,9 @@ iotgw_rootfs_mask_vconsole_setup() {
 }
 ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_mask_vconsole_setup;"
 
-###### Optional legacy RAUC mark-good unit masking
-iotgw_rootfs_mask_rauc_mark_good() {
-    if [ "${IOTGW_DISABLE_RAUC_MARK_GOOD}" = "1" ]; then
-        install -d ${IMAGE_ROOTFS}/etc/systemd/system
-        ln -snf /dev/null ${IMAGE_ROOTFS}/etc/systemd/system/rauc-mark-good.service
-    fi
-}
-ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_mask_rauc_mark_good;"
-
 ###### SELinux: mask the meta-selinux first-boot autorelabel unit
-# selinux-autorelabel is a hard RDEPENDS of packagegroup-core-selinux, so it
-# cannot be left out of the image. It is inert here: the root is labelled at
+# selinux-autorelabel is not installed (packagegroup-iot-gw-selinux). The mask
+# stays in case another package pulls it in: the root is labelled at
 # build time (selinux-image) and /.autorelabel cannot exist on the dm-verity
 # root. If it ever ran, `fixfiles -F relabel /` would rewrite labels across
 # the assembled /etc instead of the build-time ones. Mask it (WantedBy=sysinit.target: a masked
@@ -609,14 +603,11 @@ ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_supplementary_groups;"
 # `useradd -K PASS_MAX_DAYS=99999` in iotgw-dev-users.inc.
 #
 # 99999 matches that precedent and shadow's own "never expires" convention.
-# Set IOTGW_ROOT_PASSWORD_AGING = "1" to keep the aging fields as-is.
-IOTGW_ROOT_PASSWORD_AGING ??= "0"
 
 iotgw_rootfs_root_password_aging() {
     local shadow_file="${IMAGE_ROOTFS}${sysconfdir}/shadow"
     local tmp
 
-    [ "${IOTGW_ROOT_PASSWORD_AGING}" = "1" ] && return 0
     [ -f "${shadow_file}" ] || return 0
 
     if ! grep -q '^root:' "${shadow_file}"; then
