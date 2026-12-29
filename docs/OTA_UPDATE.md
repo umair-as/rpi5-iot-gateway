@@ -124,37 +124,53 @@ send-headers=boot-id;machine-id;transaction-id
 ### 🔐 Certificates
 
 Device certs are provisioned by `ota-certs-provision`:
-- Production: `/boot/iotgw/ota/` or `/data/ota/certs/`
+- Sources, in this order: `/boot/iotgw/ota/`, then `/data/ota/certs/`
 - Existing certs in `/etc/ota` are kept when still valid
 
 Server cert must include a SAN matching the OTA server IP/hostname.
 
 ### 🆕 First Boot After Fresh Flash
 
-After flashing a new SD card image, OTA certificate and TPM PKCS#11
-state must be (re-)provisioned before streaming updates will work. This
-is expected — the data partition is blank and `/etc/ota` contains only
-build-time files (CA cert, `openssl-tpm2.cnf`, `updater.conf`).
+A newly written card has no device certificate: the data partition is blank
+and `/etc/ota` contains only build-time files. Until one is provisioned the
+device can neither stream an update nor decrypt a bundle.
 
 **Provisioning steps:**
 
-1. **Sync device certs** (from host):
+1. **Create a device key and certificate** on the host, once, signed by the OTA CA
+   in `RAUC_OTA_CA_DIR`. The bundle build encrypts to this certificate, so keep
+   the file names:
    ```bash
-   ./scripts/ota/ota-certs-sync.sh
+   cd <RAUC_OTA_CA_DIR>
+   (umask 077; openssl req -new -newkey rsa:3072 -nodes -subj "/O=IoT Gateway/OU=OTA/CN=iot-gateway" \
+       -keyout device-filekey.key -out device-filekey.csr)
+   openssl x509 -req -in device-filekey.csr -CA ca.crt -CAkey ca.key \
+       -set_serial "0x01$(openssl rand -hex 15)" -days 3650 -sha256 -out device-filekey.crt
+   openssl verify -CAfile ca.crt device-filekey.crt
    ```
-2. **Reboot** so `ota-certs-provision.service` copies the new material from
-   `/data/ota/certs` into `/etc/ota` (volatile, rebuilt every boot).
-3. **Verify** cert chain on target:
+2. **Put them on the boot partition** as `iotgw/ota/ca.crt`, `device.crt` and
+   `device.key`.
+   - New card, before the first boot: copy them to partition 1
+     ([Operations](OPERATIONS.md#switch-a-card-between-dev-and-prod)).
+   - Running dev device: send each file through `sudo`, then restart the service.
+     Prod asks for the `sudo` password, which this form cannot answer; write the
+     files to its card instead.
+     ```bash
+     ssh devel@<device> 'sudo mkdir -p /boot/iotgw/ota'
+     ssh devel@<device> 'sudo tee /boot/iotgw/ota/ca.crt >/dev/null'     < ca.crt
+     ssh devel@<device> 'sudo tee /boot/iotgw/ota/device.crt >/dev/null' < device-filekey.crt
+     ssh devel@<device> 'sudo tee /boot/iotgw/ota/device.key >/dev/null' < device-filekey.key
+     ssh devel@<device> 'sudo systemctl restart ota-certs-provision'
+     ```
+3. **Verify** the chain on the device:
    ```bash
-   openssl verify -CAfile /etc/ota/ca.crt /etc/ota/device.crt
-   ```
-4. **(If TPM/PKCS#11 enabled)** Re-provision the TPM2 PKCS#11 token:
-   ```bash
-   ./scripts/ota/ota-pkcs11-provision-check.sh
+   sudo openssl verify -CAfile /etc/ota/ca.crt /etc/ota/device.crt
    ```
 
-Until step 2 completes, `ota-certs-provision.service` will log a
-degraded-mode warning — this is harmless and self-resolves after reboot.
+`ota-certs-provision.service` copies the material to `/etc/ota` (volatile, filled
+again on every boot) and to `/data/ota/certs`. The boot partition wins over
+`/data/ota/certs`, so replace the files there. Without a valid source the service
+fails and the system reports `degraded`.
 
 ---
 
@@ -223,7 +239,7 @@ arrives as a signed bundle.
   copies in `/data/ota/certs`. Do not delete them when moving to TPM mode, or
   while recovering: without the key the device cannot decrypt the recovery
   bundle. If they are lost, provision them again first
-  (`scripts/ota/ota-certs-sync.sh`).
+  ([First Boot After Fresh Flash](#-first-boot-after-fresh-flash)).
 - On the build host: a RAUC signing certificate this device trusts, and as
   encryption recipient the certificate that pairs with the device's
   `device.key`.
@@ -262,17 +278,15 @@ To return to TPM mode, create a new key and certificate as described above,
 then build and install an image with both settings back on.
 
 This restores OTA only. Other data tied to the same TPM is not recovered: a
-secret sealed to it, a LUKS volume it unlocks (the encrypted store) or keys in
-the TPM2 PKCS#11 store. After a clear or a replacement these need their own
-recovery key or backup, or they are lost.
+secret sealed to it or a LUKS volume it unlocks (the encrypted store). After a
+clear or a replacement these need their own recovery key or backup, or they are
+lost.
 
 ---
 
 ## ⚙️ Feature-Gating Profiles
 
-<a id="feature-gating-matrix-verity--tpm--pkcs11--encrypted-bundles"></a>
-
-The TPM and PKCS#11 paths are opt-in. **Bundle encryption is not** — it is the
+The TPM paths are opt-in. **Bundle encryption is not** — it is the
 default.
 
 **Baseline (default)** — encrypted `crypt` bundles, file-key mTLS, no TPM.
@@ -298,9 +312,9 @@ discussed here — see [RAUC PKI](RAUC_PKI.md).
 | Target, provisioning source | `/data/ota/certs/device.key`, or `/boot/iotgw/ota/` | Where `ota-certs-provision` reads from to populate `/etc/ota`. |
 
 > ⚠️ **The CA directory does hold the device private key.**
-> `RAUC_OTA_CA_DIR` is not a public-only directory. `ota-certs-sync.sh`
-> generates `<basename>.key` there and keeps it, because it needs that key to
-> provision the device and to reuse on later runs. So on the common setup —
+> `RAUC_OTA_CA_DIR` is not a public-only directory. `device-filekey.key` is
+> created there and kept, to provision the device again after its card is
+> rewritten. So on the common setup —
 > build host and provisioning workstation being the same machine — the private
 > key *is* on the build host.
 >
@@ -325,11 +339,8 @@ flashed device has a blank data partition and therefore no decryption key:
 provisioned.** Provision first (below), then update.
 
 Provision the device identity (the private key the target decrypts with, and
-the certificate the build encrypts to):
-
-```bash
-scripts/ota/ota-certs-sync.sh
-```
+the certificate the build encrypts to) as described in
+[First Boot After Fresh Flash](#-first-boot-after-fresh-flash).
 
 Confirm any bundle's real format, from the artifact rather than the build:
 
@@ -360,9 +371,8 @@ it makes no claim of per-device revocation.
 
 **TPM** — every image carries the TPM hardware profile (the Makefile composes
 `kas/tpm.yml`). The default OTA flow still uses the file key. The opt-ins below
-need device keys in the TPM first: updater TPM mTLS and RAUC TPM streaming use
-the key from "TPM-Backed Client Key", PKCS#11 streaming its own token
-(`scripts/ota/ota-pkcs11-provision-check.sh`).
+need a device key in the TPM first: updater TPM mTLS and RAUC TPM streaming both
+use the key from "TPM-Backed Client Key".
 
 **Choosing a release** — `ota-update-check` sends the device's RAUC compatible
 as `X-RAUC-Compatible`, and ignores manifest entries for another compatible. A
@@ -382,25 +392,13 @@ IOTGW_OTA_TPM_KEY_ENGINE  = "tpm2"
 and certificate as the updater. Needs the key at `IOTGW_OTA_TPM_KEY_URI` and its
 certificate at `/data/ota/certs/device-tpm.crt` (see "TPM-Backed Client Key");
 without them every streaming install fails with "server not responding". A local
-install is not affected. The build stops when the TPM options of `kas/tpm.yml`
-are off, or when the key or certificate setting cannot work; it does not fall
+install is not affected. The build stops when the TPM is off
+(`IOTGW_ENABLE_TPM`, set by `kas/tpm.yml`), or when the key or certificate setting cannot work; it does not fall
 back to the file key. Only this mode's SELinux policy lets RAUC use the TPM and
 read that certificate.
 ```
 IOTGW_RAUC_STREAMING_KEY_MODE = "tpm"
 ```
-
-**RAUC PKCS#11 streaming** — RAUC streaming authenticates via a PKCS#11
-token. Backend is `tpm2` (hardware-backed) or `custom` (software token).
-```
-IOTGW_RAUC_STREAMING_KEY_MODE = "pkcs11"
-IOTGW_RAUC_PKCS11_BACKEND    = "tpm2"
-IOTGW_RAUC_PKCS11_TLS_KEY    = "pkcs11:token=iotgw;object=rauc-client-key;type=private;pin-source=file:/etc/ota/pkcs11-pin"
-```
-The `tpm2` backend also needs `IOTGW_ENABLE_TPM_SLB9672 = "1"`. Without it
-the build falls back to the file key (`/etc/ota/device.key`) for streaming,
-because a board without a TPM cannot load the PKCS#11 key and every streaming
-install would fail with "server not responding".
 
 **Unencrypted bundles (opt-out)** — the only way to get a `verity` bundle.
 Independent of streaming key mode. Produces a signed but unencrypted bundle,
@@ -418,21 +416,11 @@ IOTGW_RAUC_ENCRYPTION_KEY            = "/etc/ota/device.key"   # required by RAU
 IOTGW_RAUC_ENCRYPTION_CERT           = "/etc/ota/device.crt"   # optional
 ```
 
-**Full TPM + PKCS#11 + crypt** — combines all three. Set the TPM and PKCS#11
-variables from the profiles above; crypt needs nothing added.
-
 > 💡 **Compatibility notes:**
-> - PKCS#11 streaming and encrypted bundle decryption are independent.
+> - The streaming key mode and encrypted bundle decryption are independent.
 > - To return to baseline: unset `IOTGW_ENABLE_OTA_TPM_MTLS` and
 >   `IOTGW_RAUC_STREAMING_KEY_MODE`. Leave `IOTGW_ENABLE_RAUC_BUNDLE_ENCRYPTION`
 >   alone — encryption *is* the baseline.
-
-### 🔒 PKCS#11 PIN Handling
-
-- Prefer `pin-source=file:/etc/ota/pkcs11-pin` over inline `pin-value`.
-- Keep `/etc/ota/pkcs11-pin` permission-restricted (`root:ota 0640`).
-- For TPM2 backend, keep `module-path` out of URI when `PKCS11_MODULE_PATH` is
-  provided via `rauc.service` environment.
 
 ---
 

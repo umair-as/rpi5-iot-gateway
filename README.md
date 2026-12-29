@@ -38,14 +38,13 @@ OTBR (`iotgw_otbr_t`), the DX-M1 runtime and demo (`iotgw_dxrtd_t`,
 `iotgw_dxdemo_t`), Weston and the health daemon. RAUC runs in `rauc_t`; of
 the confined domains only it may read the OTA device key (unconfined boot
 domains such as `init_t` still can). Admins work in `sysadm_t` from the
-console; SSH logins land in `staff_t` (dev and desktop root, the prod OTA
-operator).
+console; SSH logins land in `staff_t`.
 
 The shipped policy declares no permissive domain. The build checks that, and
 a prod image fails to build if one appears. Dev and desktop release
 candidates are validated on the board under enforcing (services, OTA install,
-DX-M1 inference); prod has not yet been booted enforcing on hardware. Known
-gaps are listed in [SELinux enforcing](docs/SELINUX_ENFORCING.md). AppArmor is
+DX-M1 inference), and prod has been too since December 2026 (both slots, logins,
+OTA install, smoke checks). Known gaps are listed in [SELinux enforcing](docs/SELINUX_ENFORCING.md). AppArmor is
 not used.
 
 See [SELinux](docs/SELINUX.md) (concepts and the local wiring) and
@@ -133,24 +132,24 @@ sudo mount /dev/sdX2 /mnt && sudo rm -f /mnt/uboot.env && sudo umount /mnt
 `bmaptool` alone skips unmapped regions, so a reused card can keep its old
 U-Boot environment (`uboot.env` on the `ubootenv` partition, p2). Remove the
 file — do NOT zero the partition: the vfat filesystem and its `ubootenv`
-label must survive or the `/uboot-env` mount fails at boot.
-See [Operations](docs/OPERATIONS.md).
+label must survive or the `/uboot-env` mount fails at boot. A card that held
+another image also needs its old root partitions cleared, and a prod card needs
+its signed boot files: see
+[Operations](docs/OPERATIONS.md#switch-a-card-between-dev-and-prod).
 
 ### Default Accounts
 
-Dev and desktop images: `root` and `devel` (sudo). Prod: no account has a
-password, root cannot log in over the network, and the only login is the
-key-only OTA operator `iotgw-ops` (key file set by
-`IOTGW_PROD_OPS_AUTH_KEYS_FILE`; the prod build fails without it).
-Dev and desktop passwords are set at build time with hashes in `kas/local.yml`:
+Every image has `root` and `devel` (sudo). The serial console takes their
+passwords; SSH takes only devel's key, never a password and never root. Set both
+before the first build:
 
 ```bash
-IOTGW_ROOT_PASSWORD_HASH = "$6$<hash>"
-IOTGW_DEVEL_PASSWORD_HASH = "$6$<hash>"
+scripts/set-image-password.sh   # root and devel hashes into kas/local.yml
+scripts/ssh-key-init.sh         # SSH key pair for devel
 ```
 
-Generate hashes with `openssl passwd -6` or `mkpasswd -m sha-512`.
-For dev builds, SSH key bake-in workflow is documented in [Operations](docs/OPERATIONS.md).
+Then point `IOTGW_DEVEL_AUTH_KEYS_FILE` at the public key. Details:
+[Operations](docs/OPERATIONS.md) §4 and §5.
 
 ---
 
@@ -161,7 +160,7 @@ RAUC is **enabled by default** in this distribution.
 ### Deploy an Update
 
 Dev and desktop images, from an administrator shell (the serial console, or
-`sudo` as `devel`; an SSH root login is `staff_t` and cannot run the wrapper):
+`sudo` as `devel`):
 
 ```bash
 # Install via the project wrapper (preflight, certificate and /boot checks)
@@ -172,9 +171,8 @@ reboot
 rauc status
 ```
 
-Prod images have no administrator shell. The OTA operator account
-(`iotgw-ops`, key-only) copies the bundle to `/data/ota-tmp/` and runs
-`rauc install` there. See [Operations](docs/OPERATIONS.md) §5 and the
+On prod, copy the bundle to `/data/ota-tmp/` as `devel`, run `rauc install` there
+and then `sudo systemctl reboot`. See [Operations](docs/OPERATIONS.md) §5 and the
 [RAUC Update Runbook](docs/RAUC_UPDATE.md).
 
 ### Generate RAUC Signing Keys

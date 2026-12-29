@@ -73,7 +73,6 @@ Persistence classes:
 | auditd | `/var/volatile/log/audit` (via `/var/log/audit`) | `/data/log/audit` | bind mount (`var-volatile-log-audit.mount`) | retention below |
 | pstore/crash | `/var/lib/systemd/pstore` | `/data/crash/pstore` | bind mount (`var-lib-systemd-pstore.mount`) | gated by `IOTGW_ENABLE_PSTORE_PERSIST` (default on) |
 | SSH host identity | `/run/sshd-keys` | `/data/ssh` | copied each boot by `iotgw-sshd-keys.service`; `HostKey` points at `/run/sshd-keys` | generated once into `/data/ssh` (RSA 4096, ECDSA, Ed25519); without `/data`, generated for that boot only |
-| TPM2 PKCS#11 token DB | `/data/tpm2_pkcs11` | `/data/tpm2_pkcs11` | `IOTGW_TPM2_PKCS11_STORE` (provider/provisioning config) | OTA mTLS device identity |
 | OTA cert provisioning state | `/data/ota-certs-provision.state`, `/data/ota-certs-provision.done` | same | direct script paths | provision id/replay + completion stamp |
 | OpenThread dataset | `/var/lib/thread` | `/data/lib/thread` | bind mount (`var-lib-thread.mount`) | present only with OTBR builds |
 | Bluetooth adapter identity + pairings | `/var/lib/bluetooth` | `/data/lib/bluetooth` | bind mount (`var-lib-bluetooth.mount`) | gated on the `bluetooth` distro feature |
@@ -178,7 +177,7 @@ fixed UID/GID for all images:
 - a recipe that adds an account or group without a table entry fails the build
   (`USERADD_ERROR_DYNAMIC = "error"`);
 - accounts and groups created by an image's `EXTRA_USERS_PARAMS`
-  (`iotgw-users.inc`, `iotgw-dev-users.inc`) carry their IDs in the command,
+  (`iotgw-users.inc`) carry their IDs in the command,
   because the tables do not apply there.
 
 Adding an account: pick an unused ID below the existing system range, add it
@@ -232,8 +231,8 @@ Restricted recovery mode: what still works without `/data`.
 
 - **SSH**, with host keys generated for that boot only
   (`iotgw-sshd-keys.service`). A client sees a changed host key, which is the
-  signal that the device is not in its normal state. Root key login works:
-  `authorized_keys` is on the verity root.
+  signal that the device is not in its normal state. The `devel` key works: its
+  key file is on the verity root.
 - **Ethernet**: the RP1 PCIe link's MSI controller is built into the kernel
   (`pcie-rpi5.cfg`), so RP1 still probes when the pre-init has held userspace
   back for its `/data` wait. The device keeps its usual address: eth0 and

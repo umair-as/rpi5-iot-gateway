@@ -162,14 +162,6 @@ not boot either, and the recovery is copying a snapshot's three files back
 onto the FAT partition from another machine. Moving a device from dual
 trust to YubiKey-only trust is staged: [FIT Boot Signing](FIT_BOOT_SIGNING.md).
 
-## 📐 Adaptive Updates (block-hash-index)
-
-Adaptive updates are not applied: they have not been validated against the
-raw dm-verity slot image, and `IOTGW_RAUC_ADAPTIVE = "1"` is ignored with a
-build warning.
-
----
-
 ## 🔧 Troubleshooting
 
 ### fw_setenv failures
@@ -263,10 +255,10 @@ grep -A3 '^\[encryption\]' /etc/rauc/system.conf; ls -l /etc/ota/device.key
 rauc info --no-verify <bundle>.raucb
 ```
 
-Re-provision with `scripts/ota/ota-certs-sync.sh`: it uploads the material to
-`/data/ota/certs` and restarts `ota-certs-provision.service`, which copies it
-into `/etc/ota`. `/etc` is volatile (tmpfs upper), so the service repeats the
-copy on every boot.
+Provision it again through `iotgw/ota/` on the boot partition
+([OTA Updates](OTA_UPDATE.md#-first-boot-after-fresh-flash)).
+`ota-certs-provision.service` copies the material into `/etc/ota`. `/etc` is
+volatile (tmpfs upper), so the service repeats the copy on every boot.
 
 ### mTLS CA mismatch
 

@@ -126,7 +126,7 @@ cat /sys/kernel/debug/tracing/trace
 
 ### `igw_btf_core_dev`
 
-Dedicated BTF/CO-RE lab metadata lane (development only).
+BTF/CO-RE metadata for eBPF development (development images only).
 
 **Features:** DWARF4 debug info + BTF + BTF modules metadata, with
 `pahole-native` build dependency enabled only when this lane is active.
@@ -145,11 +145,14 @@ This appends `igw_btf_core_dev` to `IOTGW_KERNEL_FEATURES` and enables:
 - `CONFIG_FPROBE=y`, `CONFIG_FPROBE_EVENTS=y`
 - `CONFIG_BPF_LSM=y`
 
-The gate also covers what a lab needs outside the kernel:
+The gate also covers what eBPF work needs outside the kernel:
 - the dev image installs `libbpf` and `edge-bpf-tools` (`bpftool` is always in it);
 - the SELinux policy gains the `iotgw_bpf_dev` module, which lets `sysadm_t` load
   and attach BPF programs. Use the serial console or `sudo` from an admin
   account; a plain SSH shell (`staff_t`) stays without.
+
+Run your own programs from `/home/devel`. `/tmp` is mounted `noexec`, and SELinux
+refuses to execute files created directly under `/data`.
 
 **Use for:** libbpf CO-RE workflows where `/sys/kernel/btf/vmlinux` and module
 BTF availability are required. Full DWARF makes the kernel build larger and
@@ -389,9 +392,8 @@ local_conf_header:
 
 The board carries the SLB9672, so the TPM2-over-SPI profile is in every
 image: the Makefile composes `kas/tpm.yml`, which composes the TPM layers and
-sets `IOTGW_ENABLE_TPM = "1"`. That switch enables the hardware profile and the
-TPM crypto providers. `IOTGW_ENABLE_TPM_SLB9672` stays available to override
-the hardware profile alone.
+sets `IOTGW_ENABLE_TPM = "1"`. That switch enables the hardware profile and, on
+the dev and desktop images, the TPM crypto providers.
 
 ### Kernel EFI Surface Gate
 
@@ -405,18 +407,9 @@ local_conf_header:
 
 ## DTB Selection
 
-For `MACHINE = "raspberrypi5"`, DTB packaging follows `RPI_KERNEL_DEVICETREE` policy:
-
-- Default: ship only `bcm2712-rpi-5-b.dtb` (Pi 5 Model B focused build)
-- Optional: include CM5 DTBs for shared/fleet images
-
-Enable CM5 DTBs in `kas/local.yml` (or product config):
-
-```yaml
-local_conf_header:
-  dtb_policy: |
-    IOTGW_RPI5_INCLUDE_CM5_DTBS = "1"
-```
+For `MACHINE = "raspberrypi5"` the image ships one device tree,
+`bcm2712-rpi-5-b.dtb` (Pi 5 Model B): the mainline kernel used here does not
+provide the full CM5 set (`linux-iotgw-mainline-common.inc`).
 
 Runtime checks on target:
 

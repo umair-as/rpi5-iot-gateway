@@ -56,7 +56,7 @@ The Makefile picks `BASE = kas/local.yml` if present, else `kas/rauc.yml` (RAUC 
 - `kas/rauc.yml` — RAUC OTA stack
 - `kas/tpm.yml` — the board's SLB9672 TPM (meta-secure-core layers, SPI overlay, crypto providers); composed by every image
 - `kas/otbr.yml`, `kas/cve.yml` — feature overlays
-- `kas/uboot-prod-hardening.yml` — composed with `prod` and `bundle IMAGE=prod`; required (the target fails if it is missing)
+- `kas/prod-hardening.yml` — composed with `prod` and `bundle IMAGE=prod`; required (the target fails if it is missing)
 - `kas/fit-release-trust.yml` — release FIT trust profile (YubiKey anchor only); composed with `prod` and `bundle IMAGE=prod`; required
 - `kas/deepx.yml` — DEEPX DX-M1 layer + `IOTGW_ENABLE_DEEPX_DXM1=1`; composed by every non-prod composition (`base`, `dev`, the dev bundle, and `parse`/`layers`/`shell`/`sbom-cve` at the default `IMAGE=dev`) and included by `kas/desktop.yml`. Prod stays without it until the module-signing key is protected (`docs/DEEPX_DXM1.md` §7)
 - `kas/desktop.yml` — desktop image variant; includes `kas/deepx.yml` (the desktop is the AI demo station)
@@ -319,4 +319,4 @@ See [CVE maintenance policy](docs/CVE_APPLICABILITY.md#maintenance-policy).
 | SELinux concepts, local wiring, reading a denial | `docs/SELINUX.md` |
 | SELinux enforcing: runtime trials, open findings | `docs/SELINUX_ENFORCING.md` |
 
-One operational warning worth carrying everywhere: on running targets, an SSH login as `root` lands in the SELinux `staff_t` domain, not `sysadm_t` (only the serial console does). Under enforcing, a `Permission denied` for root over SSH is usually that domain, not a file mode, a mount or a broken `/etc` — check `id -Z` and the AVC denials before diagnosing anything else. Root over SSH elevates with `newrole -r sysadm_r` only (root has no sudoers entry); named admin accounts in the `sudo` group (e.g. `devel`) use `sudo -i`. SSH shells share PID1's mount namespace, so mounts seen from them are the real ones. Details: `docs/OPERATIONS.md` §10.
+One operational warning worth carrying everywhere: on running targets, SSH accepts only `devel` with its key (no root) and lands in the SELinux `staff_t` domain, not `sysadm_t` (only root on the serial console does). Under enforcing, a `Permission denied` over SSH is usually that domain, not a file mode, a mount or a broken `/etc` — check `id -Z` and the AVC denials before diagnosing anything else. `devel` elevates with `sudo -i`, which asks for the password on prod. SSH shells share PID1's mount namespace, so mounts seen from them are the real ones. Details: `docs/OPERATIONS.md` §10.

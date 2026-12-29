@@ -211,6 +211,24 @@ reach it (no prompt, `bootcmd` not loadable from the env), so removing the
 commands only guards against a future boot-script bug. Signed-FIT `bootm` is
 the only boot command left.
 
+**Checking it on a prod board.** Plant values that U-Boot must refuse, as root,
+with the serial console logged:
+
+```bash
+fw_setenv bootcmd 'echo LOCKDOWN-FAILED'
+fw_setenv iotgw_load_boot 'echo LOCKDOWN-FAILED'
+fw_setenv bootdelay 5
+fw_printenv bootcmd iotgw_load_boot bootdelay    # must show the planted values
+reboot
+```
+
+The board must boot normally, without that text and without a countdown.
+Afterwards `fw_printenv` shows the built-in values again, because the boot script
+saves the environment. If the lockdown is missing, the board stops in U-Boot and
+`uboot.env` has to be deleted from p2 on another machine. One boot is enough: the
+policy is compiled into U-Boot, which an OTA does not replace; repeat it when prod's
+U-Boot changes. Last passed in December 2026.
+
 ### Kernel command line: fixed at build time
 
 The command line is the `/chosen/bootargs` of the slot's signed FIT device
@@ -267,7 +285,7 @@ These items were evaluated and deliberately excluded:
 | Signed `boot.img` container | Requires OTP policy; larger architectural change not justified by threat model |
 | Measured boot (PCR extend in U-Boot) | TPM SPI access requires PCIe/RP1 driver chain not upstream in U-Boot |
 | UEFI Secure Boot via EDK2 | Inappropriate for appliance-class gateway; adds complexity without security benefit |
-| ECDSA FIT signing | RPi5 U-Boot `UCLASS_ECDSA` verify backend not validated; RSA-2048 is the supported path |
+| ECDSA FIT signing | RPi5 U-Boot `UCLASS_ECDSA` verify backend not validated; RSA-4096 is the supported path |
 
 ---
 
