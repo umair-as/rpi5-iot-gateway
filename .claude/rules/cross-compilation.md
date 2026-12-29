@@ -1,3 +1,11 @@
+---
+paths:
+  - "**/CMakeLists.txt"
+  - "**/Cargo.toml"
+  - "**/.cargo/**"
+  - "**/go.mod"
+---
+
 # Cross-Compilation Rules
 
 ## Target Architecture

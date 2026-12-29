@@ -94,37 +94,6 @@ Build artifacts land in `build/tmp/deploy/images/raspberrypi5/`. Flash the `.wic
 - CI: `.github/workflows/release-hygiene.yml` (lint) and `release-notes.yml` (release notes on tag push); no Yocto builds in CI
 - Changelog assembled in batches before release — do not add an entry for every trivial bump
 
-## Repo layout (orient yourself fast)
-
-```
-rpi5.yml                     # KAS base config (layers + machine + distro)
-kas/                         # KAS overlays (feature toggles, secrets, desktop, etc.)
-Makefile                     # build entry point — use this, not raw kas/bitbake
-meta-iot-gateway/            # the custom layer (everything project-specific lives here)
-  conf/distro/               # iotgw distro definition
-  recipes-bsp/               # u-boot, rpi-eeprom, bootfiles, bootlogo
-  recipes-core/images/       # iot-gw-image-{base,dev,prod,desktop}.bb
-  recipes-kernel/            # linux-iotgw* recipes, kernel fragments, bpftool
-  recipes-ota/               # rauc, bundles, ota-updater, ota-certs, ota-user
-  recipes-connectivity/      # openssh, otbr (custom OTBR overlay), wpa-supplicant, avahi
-  recipes-containers/        # podman/buildah/skopeo wiring
-  recipes-observability/     # logging/metrics
-  recipes-security/          # nftables, SELinux refpolicy + relabel, audit, hardening bits
-  recipes-support/           # misc project utilities
-  files/wic/                 # partition layouts (RAUC A/B WKS variants)
-docs/                        # OPERATIONS, SECURITY, KERNEL, PARTITIONS, RAUC_UPDATE,
-                             #   OTBR, FIT_BOOT_SIGNING, PERSISTENT_STATE, …
-scripts/                     # host-side tooling (release, OTA bench, signing, TPM utils)
-.claude/
-  rules/yocto-patterns.md    # parser limits, pin moves, fragments, identity/rootfs patterns
-  rules/recipe-conventions.md # read before authoring a recipe or shipping a patch
-  rules/docs-style.md        # writing docs/ and README.md
-  rules/comment-style.md     # comments in recipes, kas files and scripts
-  rules/cross-compilation.md # aarch64-poky-linux SDK notes — read before app cross-builds
-  skills/devtool-workflow/   # devtool modify→finish cycle, patch export + verification
-  skills/yocto-worktree/     # isolated-worktree workflow for parallel/build-heavy agents
-```
-
 ## Conventions
 
 - **No hardcoded paths in recipes** — use `${bindir}`, `${sysconfdir}`, `${systemd_system_unitdir}`, etc.
@@ -187,12 +156,6 @@ here, instead of on every commit.
   description, where it can be explained, not in a trailer.
 - Patches sent upstream follow the receiving project's rules at submission
   time.
-
-Background: the Linux kernel asked for an `Assisted-by:` tag from 7.0 and
-removed it again in mainline commit `1e035297ffda` ("docs: remove Assisted-by
-references"): a per-patch tag that many contributors leave off gives no
-reliable signal, and how tools were used belongs in the cover letter. This
-repository took the trailer from there and drops it for the same reason.
 
 ## Validating behaviour changes
 
@@ -293,7 +256,7 @@ See [CVE maintenance policy](docs/CVE_APPLICABILITY.md#maintenance-policy).
   python3 scripts/agent-build/agent-build.py start <topic> -- <make-target>
   ```
 
-  Immediately give the operator the printed read-only attach command, run directory and log path. Follow it with `agent-build.py status` or `agent-build.py wait --timeout N` (exit 0 ok, 1 failed, 2 interrupted/unknown, 3 still running; with `--first-failure` also 4, a task failed while others still run), never with plain `tmux`; only a recorded zero exit code means success. Stop a run only with `agent-build.py stop --reason …` (one graceful Ctrl-C), and only your own or on the operator's word; `prune` closes finished sessions. Do not clean up running sessions when the agent turn ends. The helper preserves a terminal, logs before make starts, records make's status and rejects concurrent helper builds on the host. HSM signing remains operator-driven. Details, environment forwarding, cleanup and limitations: `docs/AGENT_BUILDS.md`. Keep monitoring already-running `setsid nohup` builds through their existing logs. Neither launch method guarantees survival against host shutdown or enclosing cgroup cleanup; for critical builds, the operator can launch from their own terminal.
+  Immediately give the operator the printed read-only attach command, run directory and log path. Follow it with `agent-build.py status` or `agent-build.py wait --timeout N` (exit 0 ok, 1 failed, 2 interrupted/unknown, 3 still running; with `--first-failure` also 4, a task failed while others still run), never with plain `tmux`; only a recorded zero exit code means success. Stop a run only with `agent-build.py stop --reason …` (one graceful Ctrl-C), and only your own or on the operator's word. Do not clean up running sessions when the agent turn ends. HSM signing remains operator-driven. Details, environment forwarding, cleanup and limitations: `docs/AGENT_BUILDS.md`.
 - Stop at the requested milestone; report remaining work instead of continuing unprompted.
 
 ## Where detailed guidance lives

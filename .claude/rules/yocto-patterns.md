@@ -1,3 +1,11 @@
+---
+paths:
+  - "meta-iot-gateway/**"
+  - "kas/**"
+  - "patches/**"
+  - "rpi5.yml"
+---
+
 # Yocto/BitBake Patterns
 
 ## BitBake Shell-Parser Limits

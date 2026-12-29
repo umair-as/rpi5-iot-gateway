@@ -1,3 +1,11 @@
+---
+paths:
+  - "meta-iot-gateway/**"
+  - "kas/**"
+  - "patches/**"
+  - "rpi5.yml"
+---
+
 # Recipe & patch conventions (meta-iot-gateway)
 
 Layer-specific additions to Poky's `recipe-style-guide.rst` — that
