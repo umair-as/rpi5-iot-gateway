@@ -1,13 +1,14 @@
 # Common RootFS post-processing for IoT Gateway images
 # Add focused, reusable hooks here and keep image recipes clean.
 
-# Copy staged sudoers drop-in into place to avoid opkg directory ownership conflicts.
+# Copy staged sudoers drop-ins into place to avoid package directory ownership conflicts.
 iotgw_rootfs_setup_sudoers() {
-    if [ -e ${IMAGE_ROOTFS}${datadir}/iotgw-sudoers/devel ]; then
+    local f
+    for f in ${IMAGE_ROOTFS}${datadir}/iotgw-sudoers/*; do
+        [ -f "$f" ] || continue
         install -d -m 0750 ${IMAGE_ROOTFS}${sysconfdir}/sudoers.d
-        install -m 0440 ${IMAGE_ROOTFS}${datadir}/iotgw-sudoers/devel \
-            ${IMAGE_ROOTFS}${sysconfdir}/sudoers.d/devel
-    fi
+        install -m 0440 "$f" ${IMAGE_ROOTFS}${sysconfdir}/sudoers.d/
+    done
 }
 
 ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_setup_sudoers;"
@@ -75,7 +76,7 @@ IOTGW_PROD_FORBIDDEN_PATHS ??= " \
     ${bindir}/nmap ${bindir}/iperf3 ${bindir}/tcpdump ${bindir}/tshark ${bindir}/wireshark \
     ${bindir}/gdb ${bindir}/strace ${bindir}/valgrind ${bindir}/perf \
     ${sysconfdir}/sysctl.d/95-iotgw-crash-debug.conf \
-    /home/devel ${sysconfdir}/sudoers.d/devel ${sysconfdir}/sudoers.d/010-devel \
+    ${sysconfdir}/sudoers.d/devel ${sysconfdir}/sudoers.d/010-devel \
     ${libdir}/libEGL.so.1 ${libdir}/libGLESv2.so.2 ${libdir}/libgbm.so.1 ${libdir}/dri \
     ${bindir}/kmscube \
     ${sysconfdir}/systemd/system/sockets.target.wants/podman.socket \
@@ -85,7 +86,7 @@ IOTGW_PROD_FORBIDDEN_PATHS ??= " \
     ${bindir}/lynis ${bindir}/socat ${bindir}/rsync ${bindir}/spidev_test \
     ${bindir}/python3 ${bindir}/sesearch ${sbindir}/semanage ${bindir}/audit2allow \
     ${bindir}/rpi-eeprom-update \
-    /root/.ssh/authorized_keys \
+    /root/.ssh/authorized_keys /home/devel/.ssh/authorized_keys \
 "
 # GL userspace above: the headless build keeps DISTRO_FEATURES opengl so the
 # dev image can carry Mesa (v3d) for GPU work, and that feature is shared with
@@ -147,15 +148,21 @@ iotgw_rootfs_prod_hygiene() {
 }
 ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_prod_hygiene;"
 
-# Root has no password in prod. Checked after extrausers has applied the
-# usermod (its set_user_group is added with +=; :append runs after all +=).
-iotgw_rootfs_prod_root_locked() {
+# Prod is administered from the serial console with the root or devel password.
+# An image without one has no console login, and an MD5 or SHA-256 hash is too
+# cheap to guess offline. Checked after extrausers has applied the usermod
+# (its set_user_group is added with +=; :append runs after all +=).
+iotgw_rootfs_prod_passwords() {
     [ "${IOTGW_PROD_HYGIENE_GATE}" = "1" ] || return 0
-    if [ "$(awk -F: '$1=="root"{print $2}' ${IMAGE_ROOTFS}${sysconfdir}/shadow)" != "*" ]; then
-        bbfatal "prod hygiene: root has a password in the prod image (IOTGW_ROOT_PASSWORD_HASH must be \"*\")"
-    fi
+    local user
+    for user in root devel; do
+        case "$(awk -F: -v u="$user" '$1==u{print $2}' ${IMAGE_ROOTFS}${sysconfdir}/shadow)" in
+            '$6$'*|'$y$'*) ;;
+            *) bbfatal "prod hygiene: $user has no sha512crypt or yescrypt password (run scripts/set-image-password.sh)" ;;
+        esac
+    done
 }
-ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_root_locked;"
+ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_passwords;"
 
 # A password field is a lock marker or a well-formed crypt(5) hash. Anything
 # else matches no password, which locks the console without any build error.
@@ -189,12 +196,12 @@ python iotgw_rootfs_credential_warnings() {
             fields = line.split(':')
             if len(fields) > 1:
                 shadow[fields[0]] = fields[1]
-    hashed = [u for u in ('root', 'devel', 'iotgw-ops')
+    hashed = [u for u in ('root', 'devel')
               if u in shadow and shadow[u].startswith('$')]
     for user in hashed:
         bb.warn('%s: %s has a password hash in the image; it is in the .wic and '
                 'every bundle built from it, do not distribute them' % (image, user))
-    if 'devel' in shadow and not hashed:
+    if not hashed:
         bb.warn('%s: no account has a password (console and newrole logins '
                 'fail, SSH keys only); set IOTGW_ROOT_PASSWORD_HASH or '
                 'IOTGW_DEVEL_PASSWORD_HASH in kas/local.yml if the bench needs '
@@ -600,7 +607,7 @@ ROOTFS_POSTPROCESS_COMMAND += " iotgw_rootfs_supplementary_groups;"
 #     is unchanged;
 #   * only the single account that must never be locked out is exempted.
 # This mirrors the existing precedent for `devel`, which is created with
-# `useradd -K PASS_MAX_DAYS=99999` in iotgw-dev-users.inc.
+# `useradd -K PASS_MAX_DAYS=99999` in iotgw-users.inc.
 #
 # 99999 matches that precedent and shadow's own "never expires" convention.
 

@@ -18,7 +18,7 @@
 #     done
 #     scripts/selinux/policy-checks-host.sh "$D"
 #   or copy it read-only from a running device:
-#     ssh root@<gw> 'tar -C / -cf - var/lib/selinux/mcs/active/modules \
+#     ssh devel@<gw> 'sudo tar -C / -cf - var/lib/selinux/mcs/active/modules \
 #         etc/selinux/mcs/contexts/files' | tar -x -C "$D"
 #
 #   [layer-dir] defaults to meta-iot-gateway next to this script's repo; it

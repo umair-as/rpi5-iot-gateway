@@ -9,10 +9,9 @@
 # permissive board cannot pass the negative cases.
 #
 # Preconditions (the script bails out otherwise):
-#   - root in a sysadm_t shell. An SSH root login lands in staff_t; elevate
-#     with `newrole -r sysadm_r` (the serial console is sysadm_t already).
-#     run-target-checks.sh therefore cannot drive this check over a plain SSH
-#     root login: run it on the console or from an elevated shell.
+#   - root in a sysadm_t shell. An SSH login (devel) lands in staff_t;
+#     `sudo` takes it to sysadm_t (root on the serial console is there
+#     already). On prod sudo asks for the password: use the console.
 #   - the image booted enforcing (every image does by default; a composition
 #     with IOTGW_SELINUX_MODE = "permissive" is not a valid target) and a
 #     second sysadm_t shell is open (docs/SELINUX_ENFORCING.md, section 1).
@@ -126,8 +125,8 @@ fi
 if want policy; then
   # te-ssh-01: sshd_t may read shadow_t in the loaded policy — run the real check: a fresh key-only root login from the host is the oracle; here only the policy query.
   if sesearch -A -s sshd_t -t shadow_t -c file -p read 2>/dev/null | grep -q allow; then ok "te-ssh-01 sshd_t shadow_t read allowed"; else skip "te-ssh-01 sshd_t shadow_t read" "no allow rule in the loaded policy"; fi
-  echo "# te-ssh-02 (manual, from the host): ssh -o PasswordAuthentication=no -o PreferredAuthentications=publickey root@<board> true  -> expect rc=0 under enforcing"
-  echo "# te-ssh-03 (manual): same for devel -> rc=0 and id -Z = user_u:user_r:user_t:s0"
+  echo "# te-ssh-02 (manual, from the host): ssh -o PasswordAuthentication=no -o PreferredAuthentications=publickey devel@<board> id -Z  -> rc=0, staff_u:staff_r:staff_t"
+  echo "# te-ssh-03 (manual, negative): same for root -> refused"
   echo "# te-ssh-04 (manual, negative): a key NOT in authorized_keys -> rc=255, no shadow_t or ssh_home_t denial for sshd_t in audit.log"
   # te-ssh-05: serial console login context: record, do not judge.
   for p in $(pgrep -x login; pgrep -x agetty); do echo "# te-ssh-05 pid $p $(cat /proc/$p/attr/current 2>/dev/null)"; done
@@ -159,7 +158,7 @@ if want preinit; then
 fi
 
 ### te-pol: prod gate on target and two labelling invariants
-# te-pol-02: selinux-autorelabel is masked: packagegroup-core-selinux pulls it in, and it cannot relabel a read-only verity root.
+# te-pol-02: selinux-autorelabel is masked in case a package pulls it in: it cannot relabel a read-only verity root.
 [ "$(readlink /etc/systemd/system/selinux-autorelabel.service 2>/dev/null)" = /dev/null ] && ok "te-pol-02 selinux-autorelabel masked" || notok "te-pol-02 selinux-autorelabel not masked ($(systemctl is-enabled selinux-autorelabel.service 2>&1))"
 # te-pol-03: the copybind mounter binary carries its domain's entrypoint type (fc spelled under /usr/bin; subs_dist aliases /usr/sbin).
 case "$(ls -Z /usr/sbin/mount-copybind | awk '{print $1}')" in *iotgw_overlay_exec_t*) ok "te-pol-03 mount-copybind is iotgw_overlay_exec_t";; *) notok "te-pol-03 mount-copybind label $(ls -Z /usr/sbin/mount-copybind | awk '{print $1}')";; esac

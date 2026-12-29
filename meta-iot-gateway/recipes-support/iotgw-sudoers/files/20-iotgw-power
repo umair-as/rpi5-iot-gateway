@@ -1,0 +1,4 @@
+# Prod only. An update over SSH ends in a reboot, so these exact command lines
+# need no password. Everything else devel runs through sudo asks for it
+# (10-iotgw-admin-selinux, which also sets the SELinux role for this rule).
+devel ALL=(root) NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff

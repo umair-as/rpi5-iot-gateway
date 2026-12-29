@@ -99,12 +99,8 @@ do_compile:append() {
 #  - not before `semodule -B`: genhomedircon expands a %group through the build
 #    host's group database and fails. A rebuild on the device regenerates the
 #    same seusers from seusers.local, with the device's groups.
-# Login mappings: the admin group (dev/desktop) and the OTA operator account
-# (prod) log in as staff_u. The file is shared by every image. On dev and
-# desktop, which have no iotgw-ops account, the mapping grants nothing, but
-# libsemanage warns "user iotgw-ops not in password file" on every store
-# rebuild (semodule -B). The warning is expected there.
-IOTGW_SEUSERS_LINES = "%sudo:staff_u:s0-s0:c0.c1023 iotgw-ops:staff_u:s0-s0:c0.c1023"
+# Login mapping: devel is in the admin group on every image.
+IOTGW_SEUSERS_LINES = "%sudo:staff_u:s0-s0:c0.c1023"
 
 do_install:append() {
     store=${D}${POLICY_STORE_ROOT}/${POLICY_NAME}/active

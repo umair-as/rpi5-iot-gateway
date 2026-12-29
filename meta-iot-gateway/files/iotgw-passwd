@@ -22,4 +22,3 @@ iotgwtpm:x:973:972::/:/sbin/nologin
 telegraf:x:972:971::/var/lib/telegraf:/sbin/nologin
 influxdb:x:971:970::/var/lib/influxdb:/bin/false
 iotgw-ctr:x:968:968:Rootless container principal:/home/iotgw-ctr:/sbin/nologin
-iotgw-ops:x:967:967:OTA operator (prod):/home/iotgw-ops:/bin/sh

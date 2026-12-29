@@ -352,14 +352,13 @@ local_conf_header:
     # RM_WORK_EXCLUDE += " linux-iotgw-mainline u-boot"
     # While working on SELinux policy, keep the refpolicy tree too:
     # RM_WORK_EXCLUDE += " refpolicy-mcs"
-  prod_ops_key: |
-    # Prod's only login: the OTA operator account (key-only SSH, staff_t, may
-    # stage and install bundles, cannot elevate). The prod build fails without it.
-    # IOTGW_PROD_OPS_AUTH_KEYS_FILE = "/home/you/.ssh/iotgw-ops.pub"
-  bench_console_passwords: |
-    # Console passwords for the bench (dev/desktop only; prod keeps root "*").
-    # The layer ships no password: both hashes default to "*" (no password
-    # login; SSH keys only). Generate: openssl passwd -6
+  login_credentials: |
+    # Every image: SSH takes only devel's key, the serial console takes the root
+    # and devel passwords. scripts/ssh-key-init.sh creates the key pair and
+    # scripts/set-image-password.sh fills in the hashes. A build without the key
+    # fails; prod also needs both hashes. Anyone with the image can try to guess
+    # the passwords offline: use long ones.
+    # IOTGW_DEVEL_AUTH_KEYS_FILE = "/home/you/rpi5-iot-gateway/keys/dev/ssh/devel.pub"
     # IOTGW_ROOT_PASSWORD_HASH = "$6$...."
     # IOTGW_DEVEL_PASSWORD_HASH = "$6$...."
   selinux_mode: |

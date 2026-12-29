@@ -5,8 +5,6 @@ LICENSE = "MIT"
 
 # Pull in common base (RAUC, SSH, splash, baseline pkgs)
 require iot-gw-image-base.inc
-# Developer user account (devel + passwordless sudo); not in prod image
-require iotgw-dev-users.inc
 
 # Desktop images may use VT keyboard setup.
 IOTGW_DISABLE_VCONSOLE_SETUP = "0"
@@ -48,7 +46,7 @@ IMAGE_FEATURES += " \
 
 # Desktop environment with applications and utilities
 # Includes: Weston/Wayland, file manager, system utilities, fonts, GStreamer
-CORE_IMAGE_EXTRA_INSTALL += " packagegroup-iot-gw-desktop iotgw-dev-ssh-keys iotgw-sudoers iotgw-systemd-presets-desktop"
+CORE_IMAGE_EXTRA_INSTALL += " packagegroup-iot-gw-desktop iotgw-sudoers iotgw-systemd-presets-desktop"
 
 # DEEPX DX-M1 demo stack — the whole point of this variant.
 #

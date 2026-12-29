@@ -5,8 +5,8 @@ set -euo pipefail
 # Uses a file-backed LUKS2 container under /data and removes artifacts by default.
 #
 # Usage:
-#   scp scripts/tpm/tpm-cryptenroll-selftest.sh root@iotgw:/tmp/
-#   ssh root@iotgw 'bash /tmp/tpm-cryptenroll-selftest.sh'
+#   scp scripts/tpm/tpm-cryptenroll-selftest.sh devel@iotgw:/tmp/
+#   ssh devel@iotgw 'sudo bash /tmp/tpm-cryptenroll-selftest.sh'
 #
 # Optional env vars:
 #   TEST_IMG=/data/tpm-luks2-test.img

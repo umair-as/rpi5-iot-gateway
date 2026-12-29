@@ -23,8 +23,7 @@
 # deepx-acceptance (DX-M1 only; it self-skips elsewhere, but a full inference
 # run does not belong in a smoke set) are excluded from the default set and can
 # be named explicitly. selinux-enforcing is excluded as well: it needs an
-# enforcing board and a sysadm_t shell, which an SSH root login (staff_t) does
-# not provide; see the script header.
+# enforcing board and a sysadm_t shell; see the script header.
 #
 # The "exposure" check asserts listen scope, address family, and firewall
 # qualification. It cannot test off-device reachability - a device cannot prove
@@ -33,7 +32,9 @@
 #
 # Environment overrides:
 #   IOTGW_TARGET     device host/IP (used if no positional host is given)
-#   IOTGW_SSH_USER   SSH user (default: root)
+#   IOTGW_SSH_USER   SSH user (default: devel, through sudo). Prod asks
+#                    for the sudo password, which this runner cannot give:
+#                    run the checks from the serial console there
 #   IOTGW_SSH_OPTS   SSH options, replacing the defaults entirely (default:
 #                    host key verified, accept-new; see scripts/lib/host-ssh.sh)
 #   IOTGW_KNOWN_HOSTS known_hosts file to verify against (bench-specific)
@@ -75,7 +76,7 @@ ALL_CHECKS="platform-smoke ota-fit-slot ota-smoke container-smoke ota-bench expo
 DEFAULT_CHECKS="platform-smoke ota-fit-slot ota-smoke container-smoke exposure"
 
 usage() {
-    sed -nE 's/^# ?//p' "${BASH_SOURCE[0]}" | sed -n '1,49p'
+    sed -nE 's/^# ?//p' "${BASH_SOURCE[0]}" | sed -n '1,52p'
 }
 
 list_checks() {
@@ -104,7 +105,7 @@ if [ -z "$TARGET" ]; then
     exit 2
 fi
 
-SSH_USER="${IOTGW_SSH_USER:-root}"
+SSH_USER="${IOTGW_SSH_USER:-devel}"
 # Host-key policy (strict by default, explicit opt-out): scripts/lib/host-ssh.sh.
 # shellcheck source=scripts/lib/host-ssh.sh
 . "${SCRIPT_DIR}/lib/host-ssh.sh"
