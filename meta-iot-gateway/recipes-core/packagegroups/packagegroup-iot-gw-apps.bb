@@ -17,16 +17,15 @@ PACKAGES = " \
 
 RDEPENDS:${PN} = " \
     ${PN}-protocols \
-    ${PN}-database \
     ${PN}-monitoring \
 "
 
 # Optional slices (enable per-image as needed)
+# - ${PN}-database: SQLite command line, installed by packagegroup-iot-gw-admin
 # - ${PN}-node-runtime: Node.js runtime for on-host apps
 
 RDEPENDS:${PN}-protocols = " \
     curl \
-    wget \
 "
 
 RDEPENDS:${PN}-database = " \
@@ -34,7 +33,6 @@ RDEPENDS:${PN}-database = " \
 "
 
 RDEPENDS:${PN}-monitoring = " \
-    sysstat \
     edge-healthd \
 "
 

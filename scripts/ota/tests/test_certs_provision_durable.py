@@ -72,19 +72,6 @@ def test_content_is_flushed_before_it_replaces_the_old_file(certs):
     assert sorted(p.name for p in (certs / "data").iterdir()) == ["ca.crt"]
 
 
-def test_pin_backup_is_stable_and_has_no_newline(certs):
-    (certs / "etc/pkcs11-pin").write_text("1234\n")
-    r = run(
-        certs, 'normalize_pkcs11_pin_file "$PKCS11_PIN_FILE" && backup_certs_to_data'
-    )
-    assert r.returncode == 0, r.stderr
-    pin = certs / "data/pkcs11-pin"
-    assert pin.read_text() == "1234"
-    inode = pin.stat().st_ino
-    assert run(certs, "backup_certs_to_data").returncode == 0
-    assert pin.stat().st_ino == inode
-
-
 @pytest.mark.parametrize("present", [True, False])
 def test_tpm_certificate_is_relabelled(certs, present):
     """RAUC may read the certificate only with its own SELinux type."""

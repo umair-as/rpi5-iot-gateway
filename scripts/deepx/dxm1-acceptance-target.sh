@@ -140,9 +140,9 @@ summary_and_exit() {
 # Section 6 runs LAST, after section 7, so it covers the denials the workloads
 # themselves produce.
 #
-# Evidence is audit.log plus its rotations, not the journal: with auditd
-# running, AVC and USER_AVC records never reach the journal, so an empty
-# journal grep says nothing. Denials raised before auditd started went to the
+# Evidence is audit.log plus its rotations, not journalctl -k: with auditd
+# running, AVC and USER_AVC records are not in the kernel log (journald files
+# them under _TRANSPORT=audit), so an empty journalctl -k grep says nothing. Denials raised before auditd started went to the
 # kernel log; those come from journalctl -k for this boot.
 #
 # Coverage is claimed complete only when the files read reach back to the

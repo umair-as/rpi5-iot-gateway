@@ -137,7 +137,7 @@ IOTGW_FIT_SOFTHSM_KEYNAME   ?= "iotgw-fit-softhsm-dev"
 #                   RAUC/FIT boot path and handed to the kernel running;
 #                   stopped only before the exhausted-slot halt
 #
-# prod adds appliance_lockdown through kas/uboot-prod-hardening.yml (a global
+# prod adds appliance_lockdown through kas/prod-hardening.yml (a global
 # :append, composed by the prod make targets); the prod hygiene gate fails the
 # image when it is missing, so a prod image cannot be built without it.
 IOTGW_UBOOT_FEATURES ?= "surface_reduce fit_enforce watchdog"
@@ -162,6 +162,22 @@ VIRTUAL-RUNTIME_container_dns ?= "aardvark-dns"
 # Rootless networking is pasta (passt, in the containers packagegroup); podman
 # recommends slirp4netns as well, which would ship a second, unused helper.
 BAD_RECOMMENDATIONS:append = " slirp4netns"
+
+# Recommended by other packages, used by nothing here. lastlog2 and lslogins
+# are what brings in SQLite, gpgme-tool is a debug client, bcm43456 is the
+# Wi-Fi firmware of other boards. vim works without its help and syntax files.
+BAD_RECOMMENDATIONS:append = " \
+    util-linux-lastlog2 util-linux-lslogins gpgme-tool \
+    linux-firmware-rpidistro-bcm43456 \
+    vim-help vim-tutor vim-syntax \
+"
+# Desktop only: the udev hardware name database and the MIME type database.
+BAD_RECOMMENDATIONS:append:headless = " udev-hwdb shared-mime-info systemd-mime"
+
+# No Bluetooth file transfer: obexd is the only user of libical and ICU (40 MB).
+PACKAGECONFIG:remove:pn-bluez5 = "obex-profiles"
+# The kernel has no legacy x_tables engine; tc needs no xtables matches.
+PACKAGECONFIG:remove:pn-iproute2 = "iptables"
 # RAUC is mandatory in this distro
 DISTRO_FEATURES:append = " rauc"
 DISTRO_FEATURES:append = " luks"
@@ -282,10 +298,9 @@ IOTGW_NET_LISTEN_ALLOW ?= ""
 # Allow injecting Wi-Fi credentials from the shell environment without committing them
 # Usage: export IOTGW_WIFI_SSID=MySSID IOTGW_WIFI_PSK=Secret && bitbake iot-gw-image-rauc
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_WIFI_SSID IOTGW_WIFI_PSK IOTGW_WIFI_IFACE IOTGW_ENABLE_OTBR"
-BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_TPM IOTGW_ENABLE_TPM_SLB9672 IOTGW_TPM_DTO_OVERLAY IOTGW_ENABLE_KERNEL_NO_EFI IOTGW_ENABLE_DEEPX_DXM1"
-BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS"
+BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_TPM IOTGW_TPM_DTO_OVERLAY IOTGW_ENABLE_KERNEL_NO_EFI IOTGW_ENABLE_DEEPX_DXM1"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_OTA_TPM_MTLS IOTGW_OTA_TPM_KEY_URI IOTGW_OTA_TPM_KEY_ENGINE IOTGW_OTA_OPENSSL_CONF"
-BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_RAUC_STREAMING_KEY_MODE IOTGW_RAUC_PKCS11_BACKEND IOTGW_RAUC_PKCS11_TLS_KEY IOTGW_RAUC_PKCS11_MODULE IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES IOTGW_TPM2_PKCS11_STORE"
+BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_RAUC_STREAMING_KEY_MODE"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_RAUC_BUNDLE_ENCRYPTION IOTGW_RAUC_BUNDLE_ENCRYPT_RECIPIENTS IOTGW_RAUC_BUNDLE_RECIPIENT_BASENAME IOTGW_RAUC_ENCRYPTION_KEY IOTGW_RAUC_ENCRYPTION_CERT"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_RAUC_KEYRING_CERTS IOTGW_RAUC_ALLOWED_SIGNER_CNS IOTGW_RAUC_CHECK_PURPOSE"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_RPI_EEPROM IOTGW_ENABLE_VCIO"
@@ -293,7 +308,7 @@ BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_IMA"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_BTF_CORE_DEV IOTGW_ENABLE_ENCRYPTED_STORE_DEV"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_CONTAINERS_IMAGE_TOOLS"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_PSTORE_PERSIST IOTGW_ENABLE_CRASH_DEBUG_DEV"
-BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_HW_WATCHDOG IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG"
+BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_ENABLE_PANIC_ON_OOPS"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " BUNDLE_IMAGE_NAME"
 BB_ENV_PASSTHROUGH_ADDITIONS .= " IOTGW_BUILD_ID IOTGW_VERSION_MAJOR IOTGW_VERSION_MINOR IOTGW_VERSION_PATCH"
@@ -317,6 +332,8 @@ IOTGW_DISABLE_VCONSOLE_SETUP ?= "1"
 # prod, which installs no GL userspace; the prod hygiene gate
 # (iotgw-rootfs.bbclass) fails the build if any reaches it.
 DISTRO_FEATURES:remove:headless = " x11 wayland vulkan pulseaudio"
+# Keeps packagegroup-base from installing the ALSA tools.
+MACHINE_FEATURES:remove:headless = "alsa"
 
 # Desktop profile: enable graphics/audio stacks, PAM and polkit (Wayland/Weston)
 DISTRO_FEATURES:append:desktop = " wayland opengl vulkan pulseaudio pam polkit"
@@ -365,10 +382,6 @@ DISTRO_FEATURES:append:desktop = " wayland opengl vulkan pulseaudio pam polkit"
 # build deps (weston_15.0.0.bb:61).
 PACKAGECONFIG:remove:pn-weston-init = "xwayland"
 PACKAGECONFIG:remove:pn-weston = "xwayland x11"
-
-# Desktop packages (consumed by image recipes via override)
-# Upstream weston-init manages the service and user/groups; we don't duplicate it.
-IOTGW_DESKTOP_PACKAGES ?= "weston wayland-utils mesa libdrm"
 
 
 # Optional kernel feature sets (selected via IOTGW_KERNEL_FEATURES)
@@ -420,19 +433,14 @@ IOTGW_VERITY_KERNEL_ARGS:append = "${@(' panic=%s oops=panic sysrq_always_enable
 # panic-on-oops.cfg into the kernel build.
 IOTGW_ENABLE_PANIC_ON_OOPS ?= "1"
 
-# BCM2712 hardware watchdog (default on). Mainline 6.18.37 carries BCM2712 PM
-# support and exposes /dev/watchdog0 on RPi5 unconditionally, so this flag no
-# longer gates a kernel patch — it is retained as the intent/dependency toggle
-# for the systemd PID1 ping below. U-Boot hands the watchdog over running; the
-# kernel feeds it until PID1 opens it, for at most CONFIG_WATCHDOG_OPEN_TIMEOUT
-# seconds (panic-recovery.cfg).
-IOTGW_ENABLE_HW_WATCHDOG ?= "1"
+# BCM2712 hardware watchdog: the mainline kernel exposes /dev/watchdog0 on RPi5
+# unconditionally. U-Boot hands the watchdog over running; the kernel feeds it
+# until PID1 opens it, for at most CONFIG_WATCHDOG_OPEN_TIMEOUT seconds
+# (panic-recovery.cfg).
 
 # systemd hardware watchdog integration (enabled by default).
 # PID1 opens /dev/watchdog and pings it at RuntimeWatchdogSec cadence, so a
-# wedged kernel/PID1 self-recovers by hardware reset. Requires
-# IOTGW_ENABLE_HW_WATCHDOG=1 (or another driver source) for /dev/watchdog to
-# exist. Ships the vendor drop-in via recipes-support/iotgw-systemd-watchdog
+# wedged kernel/PID1 self-recovers by hardware reset. Ships the vendor drop-in via recipes-support/iotgw-systemd-watchdog
 # (packaged only when this is "1").
 #
 # The BCM2712 hardware counts at most ~16s. RUNTIME at or below that is
@@ -444,26 +452,16 @@ IOTGW_ENABLE_SYSTEMD_HW_WATCHDOG ?= "1"
 IOTGW_SYSTEMD_RUNTIME_WATCHDOG_SEC ?= "15s"
 IOTGW_SYSTEMD_SHUTDOWN_WATCHDOG_SEC ?= "30s"
 
-# TPM hardware switch. The board carries the SLB9672 and the Makefile composes
-# kas/tpm.yml (which sets this to "1") into every image. It sets the defaults of
-# the TPM hardware profile and the TPM crypto providers below. The OTA updater
-# TPM mTLS key and PKCS#11 RAUC streaming need TPM-backed device keys
-# provisioned on the target (scripts/ota/ota-pkcs11-provision-check.sh), so
-# they are separate opt-ins, off by default.
+# TPM switch. The board carries the SLB9672 and the Makefile composes
+# kas/tpm.yml (which sets this to "1") into every image. It turns on the kernel
+# config, the firmware SPI overlay, the device policy and tools, and on dev the
+# crypto providers (tpm2-pkcs11, tpm2-openssl, tpm2-tss-engine). The OTA updater's
+# TPM login and RAUC streaming with that key need a key provisioned on the
+# target, so they are separate opt-ins, off by default.
 IOTGW_ENABLE_TPM ?= "0"
-
-# Optional TPM2 over SPI profile for Infineon SLB9672-class modules.
-# Enable to pull built-in TPM kernel config and Raspberry Pi firmware overlay.
-# Overlay default maps to Raspberry Pi's upstream TPM SPI overlay.
-IOTGW_ENABLE_TPM_SLB9672 ?= "${IOTGW_ENABLE_TPM}"
+# Raspberry Pi's upstream TPM SPI overlay.
 IOTGW_TPM_DTO_OVERLAY ?= "tpm-slb9670"
-IOTGW_KERNEL_FEATURES:append = "${@bb.utils.contains('IOTGW_ENABLE_TPM_SLB9672', '1', ' igw_tpm_slb9672', '', d)}"
-
-# Optional TPM crypto provider stack (userspace integrations):
-#  - tpm2-pkcs11
-#  - tpm2-openssl
-#  - tpm2-tss-engine
-IOTGW_ENABLE_TPM_CRYPTO_PROVIDERS ?= "${IOTGW_ENABLE_TPM}"
+IOTGW_KERNEL_FEATURES:append = "${@bb.utils.contains('IOTGW_ENABLE_TPM', '1', ' igw_tpm_slb9672', '', d)}"
 
 # Optional OTA mTLS TPM key mode (ota-updater + ota-certs behavior):
 # - 0: default file-key flow (/etc/ota/device.key required)
@@ -475,50 +473,14 @@ IOTGW_OTA_TPM_KEY_ENGINE ?= "tpm2"
 # device.key, which RAUC needs to decrypt bundles.
 IOTGW_OTA_TPM_CERT ?= "/data/ota/certs/device-tpm.crt"
 IOTGW_OTA_OPENSSL_CONF ?= "/etc/ota/openssl-tpm2.cnf"
-# Effective TPM mTLS gate: auto-disable when TPM hardware/profile is disabled.
-IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') == '1' and (d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS') or '0') == '1') else '0'}"
+# Effective TPM mTLS gate: off when the TPM is off.
+IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_TPM') or '0') == '1' and (d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS') or '0') == '1') else '0'}"
 
-# RAUC streaming TLS key mode:
-# - file:   tls-key=/etc/ota/device.key (default)
-# - tpm:    tls-key=IOTGW_OTA_TPM_KEY_URI, tls-cert=IOTGW_OTA_TPM_CERT, the same
-#           persistent TPM key the updater uses (opt-in once it is provisioned)
-# - pkcs11: tls-key=<pkcs11:...> via configured PKCS#11 backend (opt-in once
-#           the device keys are provisioned)
+# RAUC streaming TLS key mode (rauc-conf-iotgw refuses any other value):
+# - file: tls-key=/etc/ota/device.key (default, and the fastest)
+# - tpm:  tls-key=IOTGW_OTA_TPM_KEY_URI, tls-cert=IOTGW_OTA_TPM_CERT, the same
+#         persistent TPM key the updater uses (opt-in once it is provisioned)
 IOTGW_RAUC_STREAMING_KEY_MODE ?= "file"
-
-# PKCS#11 backend selector used when IOTGW_RAUC_STREAMING_KEY_MODE=pkcs11:
-# - tpm2:  tpm2-pkcs11 provider + TPM2 token/object
-# - custom: externally supplied provider/token/object
-IOTGW_RAUC_PKCS11_BACKEND ?= "tpm2"
-
-# Built-in profile preset: TPM2-backed PKCS#11 token.
-# Module selection is provided by PKCS11_MODULE_PATH env from rauc.service drop-in.
-IOTGW_RAUC_PKCS11_TLS_KEY_TPM2 ?= "pkcs11:token=iotgw;object=rauc-client-key;type=private;pin-source=file:/etc/ota/pkcs11-pin"
-# Module path is retained as profile metadata for tooling/provisioning flows.
-# RAUC streaming itself relies on libp11 + p11-kit discovery.
-IOTGW_RAUC_PKCS11_MODULE_TPM2 ?= "/usr/lib/pkcs11/libtpm2_pkcs11.so"
-IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES_TPM2 ?= "tpm2-pkcs11"
-# TPM2 PKCS#11 token DB location used by sandboxed RAUC streaming helper.
-# On persistent /data (not volatile /var/lib) so the device OTA identity
-# survives reboot and A/B updates.
-IOTGW_TPM2_PKCS11_STORE ?= "/data/tpm2_pkcs11"
-
-# Custom profile preset: override these in kas/local.yml for other backends.
-IOTGW_RAUC_PKCS11_TLS_KEY_CUSTOM ?= ""
-IOTGW_RAUC_PKCS11_MODULE_CUSTOM ?= ""
-IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES_CUSTOM ?= ""
-
-# Effective runtime values consumed by recipes/services.
-IOTGW_RAUC_PKCS11_TLS_KEY ?= "${@d.getVar('IOTGW_RAUC_PKCS11_TLS_KEY_%s' % ((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').upper())) or ''}"
-IOTGW_RAUC_PKCS11_MODULE ?= "${@d.getVar('IOTGW_RAUC_PKCS11_MODULE_%s' % ((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').upper())) or ''}"
-# Provider package(s) for the active PKCS#11 backend profile.
-IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES ?= "${@d.getVar('IOTGW_RAUC_PKCS11_PROVIDER_PACKAGES_%s' % ((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').upper())) or ''}"
-# Effective key mode: auto-disable TPM2 PKCS#11 path when TPM profile is off.
-# "tpm" is never downgraded: rauc-conf-iotgw fails the build instead when its
-# prerequisites are missing.
-IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE ?= "${@'tpm' if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm' else 'file' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') or 'file') != 'pkcs11' or (((d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').lower() == 'tpm2') and (d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') != '1')) else 'pkcs11'}"
-# Internal helper gate used by OTA/RAUC recipes for TPM-only behavior.
-IOTGW_RAUC_PKCS11_USES_TPM2 ?= "${@'1' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') or 'file') == 'pkcs11' and (d.getVar('IOTGW_RAUC_PKCS11_BACKEND') or 'tpm2').lower() == 'tpm2' and (d.getVar('IOTGW_ENABLE_TPM_SLB9672') or '0') == '1') else '0'}"
 
 # Single source of truth for "this build needs the iotgw-tpm-policy package
 # (and therefore the iotgwtpm /etc/group entry)". Consumed by the
@@ -532,15 +494,13 @@ IOTGW_RAUC_PKCS11_USES_TPM2 ?= "${@'1' if ((d.getVar('IOTGW_RAUC_STREAMING_KEY_M
 # queried, against the datastore at that moment. That works for the normal
 # config path (local.conf / kas overlay / distro include sets the primitive
 # gates, then recipes read the derived gate later). It does NOT work if a
-# downstream layer sets IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE or
-# IOTGW_RAUC_PKCS11_USES_TPM2 in a recipe-scoped .bbappend -- bbappends only
-# mutate their own recipe's datastore, so this derived gate would evaluate
-# differently in that recipe than in the image-rootfs / other-recipe context.
-# Set the primitives (IOTGW_ENABLE_TPM, IOTGW_ENABLE_TPM_SLB9672,
-# IOTGW_ENABLE_OTA_TPM_MTLS, IOTGW_RAUC_STREAMING_KEY_MODE,
-# IOTGW_RAUC_PKCS11_BACKEND) at distro / local.conf / kas-overlay level, not
-# in a bbappend.
-IOTGW_NEED_TPM_POLICY ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE') or '0') == '1' or (d.getVar('IOTGW_RAUC_PKCS11_USES_TPM2') or '0') == '1' or d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm') else '0'}"
+# downstream layer sets IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE in a recipe-scoped
+# .bbappend -- bbappends only mutate their own recipe's datastore, so this
+# derived gate would evaluate differently in that recipe than in the
+# image-rootfs / other-recipe context. Set the primitives (IOTGW_ENABLE_TPM,
+# IOTGW_ENABLE_OTA_TPM_MTLS, IOTGW_RAUC_STREAMING_KEY_MODE) at distro /
+# local.conf / kas-overlay level, not in a bbappend.
+IOTGW_NEED_TPM_POLICY ?= "${@'1' if ((d.getVar('IOTGW_ENABLE_OTA_TPM_MTLS_EFFECTIVE') or '0') == '1' or d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm') else '0'}"
 
 # Cross-recipe supplementary group membership applied at rootfs-postprocess.
 # See meta-iot-gateway/classes/iotgw-rootfs.bbclass for the mechanism. The
@@ -660,7 +620,7 @@ IOTGW_ENABLE_VCIO ?= "${IOTGW_ENABLE_RPI_EEPROM}"
 # - Keep peripheral enablement explicit via DTO overlays and DTS changes.
 # - Do not append `dtparam=spi=on` here; it is ignored on this path and adds
 #   early-boot noise.
-RPI_EXTRA_CONFIG:append = "${@bb.utils.contains('IOTGW_ENABLE_TPM_SLB9672', '1', '\\ndtoverlay=%s\\n' % d.getVar('IOTGW_TPM_DTO_OVERLAY'), '', d)}"
+RPI_EXTRA_CONFIG:append = "${@bb.utils.contains('IOTGW_ENABLE_TPM', '1', '\\ndtoverlay=%s\\n' % d.getVar('IOTGW_TPM_DTO_OVERLAY'), '', d)}"
 
 # Optional BTF/CO-RE lab kernel metadata gate. Kept separate from generic
 # observability so profiles can choose one or both without coupling.
@@ -694,16 +654,7 @@ IOTGW_KERNEL_FEATURES:append = " igw_rootfs_verity"
 # boot-time/setup overhead on images where encrypted-store testing is not active.
 IOTGW_ENABLE_ENCRYPTED_STORE_DEV ?= "0"
 
-# Raspberry Pi 5 DTB policy by kernel provider:
-# - Default to Model B only (smallest artifact set for rpi5 deployments).
-# - Enable CM5 DTBs explicitly when building a shared/fleet image.
-# - mainline bring-up providers currently ship only the rpi-5-b DTB.
-IOTGW_RPI5_INCLUDE_CM5_DTBS ?= "0"
-IOTGW_RPI5_KERNEL_DTBS_DEFAULT ?= "broadcom/bcm2712-rpi-5-b.dtb"
-IOTGW_RPI5_KERNEL_DTBS_DEFAULT:append = "${@bb.utils.contains('IOTGW_RPI5_INCLUDE_CM5_DTBS', '1', ' broadcom/bcm2712-rpi-cm5-cm5io.dtb broadcom/bcm2712-rpi-cm5-cm4io.dtb broadcom/bcm2712-rpi-cm5l-cm5io.dtb broadcom/bcm2712-rpi-cm5l-cm4io.dtb', '', d)}"
-IOTGW_RPI5_KERNEL_DTBS_MAINLINE ?= "broadcom/bcm2712-rpi-5-b.dtb"
-
 # linux-iotgw-mainline is the only kernel provider; it ships only the
 # rpi-5-b DTB and none of meta-raspberrypi's overlay dtbo set.
-RPI_KERNEL_DEVICETREE:raspberrypi5 = "${IOTGW_RPI5_KERNEL_DTBS_MAINLINE}"
+RPI_KERNEL_DEVICETREE:raspberrypi5 = "broadcom/bcm2712-rpi-5-b.dtb"
 RPI_KERNEL_DEVICETREE_OVERLAYS:raspberrypi5 = ""

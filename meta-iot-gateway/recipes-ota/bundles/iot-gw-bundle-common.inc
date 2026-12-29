@@ -3,7 +3,7 @@
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
 
-inherit bundle iotgw-rauc-adaptive-guard iotgw-bundle-slot-gate
+inherit bundle iotgw-bundle-slot-gate
 
 # Bundle identity (matches device system.conf via rauc-conf)
 RAUC_BUNDLE_COMPATIBLE ?= "iot-gateway-${MACHINE}"
@@ -14,17 +14,9 @@ RAUC_BUNDLE_COMPATIBLE ?= "iot-gateway-${MACHINE}"
 # handler and the hook refuse it); there is no rootfs-only bundle. The hook
 # installs only the target slot's FIT and reads kernel.release and the U-Boot
 # env from the archive; it never writes the shared /boot files.
-IOTGW_RAUC_UPDATE_BOOTFILES = "1"
-IOTGW_RAUC_BOOTFILES_ARCHIVE_RECIPE ?= "rpi-bootfiles-archive-fit"
-IOTGW_RAUC_BOOTFILES_HOOK_FILE ?= "bundle-hooks-fit.sh"
-IOTGW_RAUC_BOOTFILES_SOURCE_FILE ?= "bootfiles-fit.tar.gz"
-IOTGW_RAUC_BOOTFILES_BUNDLE_FILE ?= "bootfiles-fit.tar.gz"
 
 # Slots included in the bundle
 RAUC_BUNDLE_SLOTS = "rootfs"
-# Keep adaptive updates opt-in by default. When enabled, a build-time guard
-# validates IoT GW RAUC rootA/rootB geometry is 4KiB aligned.
-IOTGW_RAUC_ADAPTIVE ?= "0"
 
 # Use the selected image for the rootfs slot (set BUNDLE_IMAGE in variants)
 RAUC_SLOT_rootfs = "${BUNDLE_IMAGE}"
@@ -40,15 +32,6 @@ RAUC_SLOT_rootfs[hooks] = "pre-install;post-install"
 # 2 = the hook installs only the slot FIT and never the shared /boot files.
 RAUC_META_SECTIONS += "iotgw"
 RAUC_META_iotgw[bundle-abi] = "2"
-# RAUC adaptive updates (block-hash-index) would reduce rewritten data when
-# installing near-identical rootfs images. Not applied: adaptive updates are not
-# validated against a raw dm-verity slot image, so IOTGW_RAUC_ADAPTIVE=1 warns
-# and is ignored.
-python () {
-    if d.getVar('IOTGW_RAUC_ADAPTIVE') == '1':
-        bb.warn("IOTGW_RAUC_ADAPTIVE=1 is ignored: adaptive updates have not been "
-                "validated against a raw dm-verity slot image.")
-}
 
 # Bundle format. Encrypted `crypt` is the DEFAULT posture; `verity` is reached
 # only by the explicit opt-out. No default is declared here on purpose — the
@@ -56,41 +39,20 @@ python () {
 # include, and rauc-conf-iotgw reads the same value for the target half.
 RAUC_BUNDLE_FORMAT = "${IOTGW_RAUC_BUNDLE_FORMAT_EFFECTIVE}"
 
-# Include bootfiles archive and a hook to update /boot (conditional)
-RAUC_BUNDLE_EXTRA_DEPENDS += "${@bb.utils.contains('IOTGW_RAUC_UPDATE_BOOTFILES','1',' ${IOTGW_RAUC_BOOTFILES_ARCHIVE_RECIPE}','',d)}"
-RAUC_BUNDLE_EXTRA_FILES += "${@bb.utils.contains('IOTGW_RAUC_UPDATE_BOOTFILES','1',' ${IOTGW_RAUC_BOOTFILES_BUNDLE_FILE}','',d)}"
+# The bootfiles archive, read by the hook.
+RAUC_BUNDLE_EXTRA_DEPENDS += "rpi-bootfiles-archive-fit"
+RAUC_BUNDLE_EXTRA_FILES += "bootfiles-fit.tar.gz"
 # Runtime dm-verity: the image's two signed per-slot FITs travel with the bundle
 # as plain extra files (found in the deploy directory, named like the slot image
 # with .fitImage-a / .fitImage-b). The post-install hook installs the one that
 # matches the slot being written; a raw root slot refuses a bundle without it.
 RAUC_BUNDLE_EXTRA_FILES += "${RAUC_SLOT_rootfs}${IMAGE_MACHINE_SUFFIX}${IMAGE_NAME_SUFFIX}.fitImage-a ${RAUC_SLOT_rootfs}${IMAGE_MACHINE_SUFFIX}${IMAGE_NAME_SUFFIX}.fitImage-b"
-RAUC_BUNDLE_HOOKS[file] = "${IOTGW_RAUC_BOOTFILES_HOOK_FILE}"
-
-# meta-rauc bundle.bbclass uses a python do_configure() task and expects plain
-# filenames in RAUC_BUNDLE_EXTRA_FILES. For variant flows, normalize deploy
-# artifact name into the bundle filename in WORKDIR.
-python do_configure:prepend() {
-    import os
-    import shutil
-
-    if d.getVar("IOTGW_RAUC_UPDATE_BOOTFILES") == "1":
-        src_name = d.getVar("IOTGW_RAUC_BOOTFILES_SOURCE_FILE")
-        dst_name = d.getVar("IOTGW_RAUC_BOOTFILES_BUNDLE_FILE")
-
-        if src_name != dst_name:
-            src = os.path.join(d.getVar("DEPLOY_DIR_IMAGE"), src_name)
-            dst = os.path.join(d.getVar("WORKDIR"), dst_name)
-
-            if not os.path.isfile(src):
-                bb.fatal("Bootfiles source archive not found: %s" % src)
-
-            shutil.copyfile(src, dst)
-}
+RAUC_BUNDLE_HOOKS[file] = "bundle-hooks-fit.sh"
 
 # Make RAUC cert and hooks available via FILESEXTRAPATHS
 FILESEXTRAPATHS:prepend := "${THISDIR}/../rauc/files:"
 SRC_URI:append = " \
-    file://${IOTGW_RAUC_BOOTFILES_HOOK_FILE};mode=0755 \
+    file://bundle-hooks-fit.sh;mode=0755 \
 "
 
 # Signing leaf, intermediate and build-host trust anchor are provided via

@@ -12,8 +12,13 @@ IOTGW_BUILDINFO_INCLUDE_BUILD_SYS = "0"
 # Lean image features suitable for production
 IMAGE_FEATURES += " \
     ssh-server-openssh \
-    splash \
 "
+
+# SSH server and SFTP (what scp to the device uses), no SSH client or scp binary.
+FEATURE_PACKAGES_ssh-server-openssh = "openssh-sshd openssh-sftp-server"
+
+# Diagnostic tools stay out of prod: size and attack surface.
+IOTGW_IMAGE_ADMIN_TOOLS = "0"
 
 # Core functionality only
 CORE_IMAGE_EXTRA_INSTALL += " \
@@ -29,7 +34,7 @@ IMAGE_ROOTFS_EXTRA_SPACE = "524288"
 # u-boot and bootfiles recipes from the global datastore (local.conf), and an
 # assignment in this image recipe is visible to this recipe alone: it would
 # make the image's own check tautological while U-Boot is built without the
-# lockdown. kas/uboot-prod-hardening.yml appends appliance_lockdown globally;
+# lockdown. kas/prod-hardening.yml appends appliance_lockdown globally;
 # the prod hygiene gate (iotgw-rootfs.bbclass) reads the same global value
 # and fails the build when the token is missing.
 
@@ -84,3 +89,13 @@ iotgw_rootfs_prod_ops_access() {
 EOF
 }
 ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_ops_access;"
+
+# The device loads the compiled policy from /etc/selinux. The module store and
+# the .pp files only serve semodule, which prod does not ship. Runs after
+# iotgw_rootfs_selinux_permissive_gate, which reads the store.
+iotgw_rootfs_prod_drop_policy_store() {
+    ls ${IMAGE_ROOTFS}${sysconfdir}/selinux/*/policy/policy.* >/dev/null 2>&1 || \
+        bbfatal "SELinux: no compiled policy in the prod rootfs"
+    rm -rf ${IMAGE_ROOTFS}${localstatedir}/lib/selinux ${IMAGE_ROOTFS}${datadir}/selinux
+}
+ROOTFS_POSTPROCESS_COMMAND:append = " iotgw_rootfs_prod_drop_policy_store;"

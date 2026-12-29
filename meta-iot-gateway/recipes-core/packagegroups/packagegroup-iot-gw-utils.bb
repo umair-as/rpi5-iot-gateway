@@ -15,7 +15,6 @@ RDEPENDS:${PN} = " \
     sed \
     gawk \
     diffutils \
-    patch \
     gzip \
     util-linux \
     kmod \
@@ -32,20 +31,13 @@ RDEPENDS:${PN} = " \
     iproute2-tc \
     iputils-ping \
     iputils-arping \
-    iputils-tracepath \
-    traceroute \
     curl \
-    wget \
     ca-certificates \
     openssl-bin \
-    linuxptp \
     less \
     file \
     which \
-    rsync \
     tar \
-    unzip \
-    zip \
     xz \
     bzip2 \
     psmisc \

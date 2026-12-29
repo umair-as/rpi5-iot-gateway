@@ -69,12 +69,6 @@ def test_file_key_is_passed_as_is(tmp_path):
     assert "--engine" not in call
 
 
-def test_pkcs11_is_left_to_rauc(tmp_path):
-    r, call = preflight(tmp_path, "pkcs11:token=t")
-    assert r.returncode == 0, r.stderr
-    assert call == ""
-
-
 @pytest.mark.parametrize("key", ["handle:0x81000010", "/nonexistent/device.key"])
 def test_failure_is_reported(tmp_path, key):
     r, _ = preflight(tmp_path, key, curl_rc=58)

@@ -10,7 +10,7 @@
 #
 # The shell's domain selects the cases:
 #   root in sysadm_t  allow cases: IOTGW_SSH_USER=devel run-target-checks.sh <host> overlay-identity
-#   root in staff_t   deny cases:  IOTGW_SSH_USER=root  run-target-checks.sh <host> overlay-identity
+#   root in staff_t   deny cases:  console root after `newrole -r staff_r`; root has no SSH login
 # Run the allow cases first: they leave the fixture the deny cases use. It sits
 # in the volatile /var/lib overlay and is gone at the next boot.
 #
@@ -87,6 +87,10 @@ allow_cases() {
     fi
 
     section "allow: semodule reaches its store"
+    if ! command -v semodule >/dev/null 2>&1; then
+        say_skip "semodule store" "semodule not installed (prod ships neither the tool nor the store)"
+        return
+    fi
     # /tmp: a file created under /run can get a type semanage_t may not read.
     WORKDIR=$(mktemp -d /tmp/iotgw-overlay-regress.XXXXXX) || { say_fail "cannot create a work directory"; return; }
     CIL=$WORKDIR/$MODULE.cil

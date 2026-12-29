@@ -45,7 +45,7 @@ SRC_URI += "${@' \
     file://policy/iotgw_bpf_dev.fc' if d.getVar('IOTGW_BPF_DEV_POLICY') == '1' else ''}"
 
 # TPM access for rauc_t: only in builds whose streaming key is in the TPM.
-IOTGW_RAUC_TPM_POLICY = "${@'1' if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE_EFFECTIVE') == 'tpm' else '0'}"
+IOTGW_RAUC_TPM_POLICY = "${@'1' if d.getVar('IOTGW_RAUC_STREAMING_KEY_MODE') == 'tpm' else '0'}"
 SRC_URI += "${@' \
     file://policy/iotgw_rauc_tpm.te \
     file://policy/iotgw_rauc_tpm.if \

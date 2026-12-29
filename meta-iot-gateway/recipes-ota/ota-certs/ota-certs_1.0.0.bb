@@ -28,8 +28,6 @@ PACKAGES =+ "${PN}-devca"
 
 RAUC_OTA_CA_DIR ?= ""
 IOTGW_NEED_TPM_POLICY ?= "0"
-IOTGW_RAUC_PKCS11_USES_TPM2 ?= "0"
-IOTGW_TPM2_PKCS11_STORE ?= "/data/tpm2_pkcs11"
 
 SYSTEMD_PACKAGES = "${PN}"
 SYSTEMD_SERVICE:${PN} = "ota-certs-provision.service"
@@ -46,18 +44,6 @@ do_install() {
     install -m 0644 ${UNPACKDIR}/ota-certs-provision.service ${D}${systemd_system_unitdir}/
     if ${@'true' if (d.getVar('IOTGW_NEED_TPM_POLICY') or '0') == '1' else 'false'}; then
         sed -i '/^\[Service\]/a Environment=OTA_CERTS_ALLOW_KEYLESS_DEVICE_CERTS=1' \
-            ${D}${systemd_system_unitdir}/ota-certs-provision.service
-    fi
-    if ${@'true' if ((d.getVar('IOTGW_RAUC_PKCS11_USES_TPM2') or '0') == '1') else 'false'}; then
-        sed -i '/^\[Service\]/a Environment=OTA_CERTS_REQUIRE_PKCS11_PIN=1' \
-            ${D}${systemd_system_unitdir}/ota-certs-provision.service
-        sed -i '/^\[Service\]/a Environment=OTA_CERTS_PKCS11_STORE=${IOTGW_TPM2_PKCS11_STORE}' \
-            ${D}${systemd_system_unitdir}/ota-certs-provision.service
-        sed -i '/^\[Service\]/a Environment=OTA_CERTS_PKCS11_MODULE=/usr/lib/pkcs11/libtpm2_pkcs11.so' \
-            ${D}${systemd_system_unitdir}/ota-certs-provision.service
-        sed -i '/^\[Service\]/a Environment=OTA_CERTS_PKCS11_TOKEN_LABEL=iotgw' \
-            ${D}${systemd_system_unitdir}/ota-certs-provision.service
-        sed -i '/^\[Service\]/a Environment=OTA_CERTS_PKCS11_KEY_LABEL=rauc-client-key' \
             ${D}${systemd_system_unitdir}/ota-certs-provision.service
     fi
 
@@ -119,4 +105,3 @@ RDEPENDS:${PN} = " \
     diffutils \
     iotgw-ota-user \
 "
-RDEPENDS:${PN}:append = "${@bb.utils.contains('IOTGW_RAUC_PKCS11_USES_TPM2', '1', ' opensc', '', d)}"

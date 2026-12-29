@@ -247,7 +247,10 @@ done
 # wpa_supplicant is per-interface (wpa_supplicant@wlan0); only assert when the
 # radio exists on this board.
 if [ -e /sys/class/net/wlan0 ]; then
-    if systemctl is-active --quiet wpa_supplicant@wlan0.service; then
+    # The build enables the unit only when a network is configured; prod has none.
+    if ! grep -q '^[[:space:]]*network=' /etc/wpa_supplicant/wpa_supplicant-wlan0.conf 2>/dev/null; then
+        say_skip "wpa_supplicant@wlan0" "no Wi-Fi network configured in this image"
+    elif systemctl is-active --quiet wpa_supplicant@wlan0.service; then
         say_pass "wpa_supplicant@wlan0 active"
     else
         say_fail "wlan0 present but wpa_supplicant@wlan0 not active"
@@ -377,8 +380,8 @@ else
     say_skip "sestatus" "policycoreutils not installed"
 fi
 
-# Core userspace tools (packagegroup-core-selinux) must be present
-for tool in getenforce setenforce sestatus semodule restorecon; do
+# Core userspace tools (packagegroup-iot-gw-selinux) must be present
+for tool in getenforce setenforce sestatus restorecon; do
     if command -v "$tool" >/dev/null 2>&1; then
         say_pass "selinux tool present: $tool"
     else
@@ -560,7 +563,7 @@ else
         if [ -d "$d" ]; then say_pass "backing dir present: $d"; else say_fail "backing dir missing: $d"; fi
     done
     # Feature/state-dependent dirs — SKIP when the feature/pairing has not populated them.
-    for d in /data/lib/thread /data/lib/bluetooth /data/tpm2_pkcs11 /data/influxdb3; do
+    for d in /data/lib/thread /data/lib/bluetooth /data/influxdb3; do
         if [ -d "$d" ]; then say_pass "backing dir present: $d"; else say_skip "backing dir $d" "not created (feature off / no state yet)"; fi
     done
 

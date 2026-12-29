@@ -17,6 +17,10 @@ inherit iotgw-kernel-module-sig-key
 inherit iotgw-kernel-module-sig-verify
 require recipes-kernel/linux/linux-yocto.inc
 
+# U-Boot loads the signed FIT from the boot partition. Without this, OE-Core's
+# default puts a second, unused kernel into the rootfs under /boot.
+RRECOMMENDS:${KERNEL_PACKAGE_NAME}-base = ""
+
 LINUX_VERSION_EXTENSION = ""
 PV = "${LINUX_VERSION}+git"
 
@@ -87,8 +91,8 @@ SRC_URI:append = " file://0008-arm64-dts-broadcom-bcm2712-rpi-5-b-add-mmc-aliase
 # The TPM node goes last among the bcm2712-rpi-5-b.dts patches: it appends at
 # the end of the file, so the unconditional patches before it apply whether or
 # not the TPM is enabled.
-SRC_URI:append = "${@' file://0003-arm64-dts-broadcom-rp1-common-add-RP1-SPI0-controller.patch' if d.getVar('IOTGW_ENABLE_TPM_SLB9672') == '1' else ''}"
-SRC_URI:append = "${@' file://0004-arm64-dts-broadcom-bcm2712-rpi-5-b-add-TPM-on-RP1-SPI0-CS1.patch' if d.getVar('IOTGW_ENABLE_TPM_SLB9672') == '1' else ''}"
+SRC_URI:append = "${@' file://0003-arm64-dts-broadcom-rp1-common-add-RP1-SPI0-controller.patch' if d.getVar('IOTGW_ENABLE_TPM') == '1' else ''}"
+SRC_URI:append = "${@' file://0004-arm64-dts-broadcom-bcm2712-rpi-5-b-add-TPM-on-RP1-SPI0-CS1.patch' if d.getVar('IOTGW_ENABLE_TPM') == '1' else ''}"
 # V3D GPU on BCM2712 (mainline v6.19/v7.1 backports): the power-domain and PM
 # MFD support the GPU's power domain and reset need. The V3D node itself is in
 # linux-6.18.y from 6.18.65 (upstream "bcm2712: Add V3D device node").

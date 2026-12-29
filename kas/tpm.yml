@@ -7,7 +7,6 @@ repos:
     branch: wrynose
     commit: 07a99ae241acd488a2feda1ededf87dc70dfde80
     layers:
-      meta-secure-core-common:
       meta-signing-key:
       meta-tpm2:
       # IMA/EVM userspace (ima-policy, ima-evm-utils, ima-inspect). Pulled when
@@ -27,9 +26,9 @@ local_conf_header:
   tpm_spi: |
     # The board carries the SLB9672 TPM and the Makefile composes this overlay
     # into every image. IOTGW_ENABLE_TPM turns on the hardware side: SPI
-    # profile + overlay wiring and the crypto providers. OTA TPM mTLS and
-    # PKCS#11 RAUC streaming need provisioned device keys and have their own
-    # opt-in switches (iotgw-common.inc).
+    # profile + overlay wiring and the crypto providers. OTA TPM mTLS and RAUC
+    # streaming with the TPM key need a provisioned device key and have their
+    # own opt-in switches (iotgw-common.inc).
     IOTGW_ENABLE_TPM = "1"
     # Optional overlay override if wiring/CS differs:
     # IOTGW_TPM_DTO_OVERLAY = "tpm-slb9670"

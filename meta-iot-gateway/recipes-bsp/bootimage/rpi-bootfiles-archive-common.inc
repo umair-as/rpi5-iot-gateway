@@ -10,7 +10,6 @@ DEPENDS += " u-boot iotgw-bootlogo virtual/kernel rpi-bootfiles"
 
 S = "${UNPACKDIR}"
 
-IOTGW_BOOTFILES_ARCHIVE_NAME ?= "bootfiles.tar.gz"
 IOTGW_BOOTFILES_STAGE_FILES ?= "u-boot.bin config.txt cmdline.txt splash.bmp Image kernel_2712.img"
 IOTGW_KERNEL_CONSOLE ?= "ttyAMA10,115200"
 
@@ -159,7 +158,7 @@ do_deploy() {
             rm -f "$workdir/uboot-env.txt"
         fi
     else
-        bbwarn "u-boot initial-env not found in ${DEPLOY_DIR_IMAGE}; uboot-env.txt (env self-heal) will be absent from ${IOTGW_BOOTFILES_ARCHIVE_NAME}"
+        bbwarn "u-boot initial-env not found in ${DEPLOY_DIR_IMAGE}; uboot-env.txt (env self-heal) will be absent from bootfiles-fit.tar.gz"
     fi
 
     # Validate required baseline artifacts.
@@ -196,9 +195,9 @@ do_deploy() {
 
     # Create the tar archive (empty tar if nothing staged)
     if [ -n "$(ls -A "$workdir" 2>/dev/null)" ]; then
-        tar -czf ${DEPLOYDIR}/${IOTGW_BOOTFILES_ARCHIVE_NAME} .
+        tar -czf ${DEPLOYDIR}/bootfiles-fit.tar.gz .
     else
-        tar -czf ${DEPLOYDIR}/${IOTGW_BOOTFILES_ARCHIVE_NAME} --files-from /dev/null || true
+        tar -czf ${DEPLOYDIR}/bootfiles-fit.tar.gz --files-from /dev/null || true
     fi
 }
 
