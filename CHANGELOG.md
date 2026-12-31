@@ -14,14 +14,19 @@ Changes on `main` after 0.8.0. The distro version is still 0.8.0.
 - **One login policy.** SSH accepts only the `devel` key, and the serial console
   takes the `root` and `devel` passwords. `IOTGW_DEVEL_AUTH_KEYS_FILE` is
   required, and prod also needs both password hashes (`docs/OPERATIONS.md`).
+- **Prod has an administrator.** `devel` replaces the key-only `iotgw-ops`
+  operator and can use sudo with its password. Root has a password on the serial
+  console. HDMI terminals have no login.
 - **FIT signing is required and uses RSA-4096.** Replace RSA-2048 FIT keys and
   write the card again: an OTA cannot move a device to the new key
   (`docs/FIT_BOOT_SIGNING.md`).
-- **Prod has no administrator tools.** Diagnostic tools, the SSH client and the
-  SELinux module store are left out. Prod also has no Wi-Fi uplink.
-- **Build configuration:** `IOTGW_FIT_SIGNING` is gone, `IOTGW_ENABLE_TPM_SLB9672`
-  is now `IOTGW_ENABLE_TPM`, and `kas/uboot-prod-hardening.yml` is now
-  `kas/prod-hardening.yml`.
+- **Prod has no administrator tools.** Diagnostic tools, the SSH client, the `scp`
+  binary and the SELinux module store are left out; SFTP still works. Prod also has
+  no Wi-Fi uplink.
+- **Build configuration:** `IOTGW_FIT_SIGNING` is gone,
+  `IOTGW_PROD_OPS_AUTH_KEYS_FILE` is replaced by `IOTGW_DEVEL_AUTH_KEYS_FILE`,
+  `IOTGW_ENABLE_TPM_SLB9672` is now `IOTGW_ENABLE_TPM`, and
+  `kas/uboot-prod-hardening.yml` is now `kas/prod-hardening.yml`.
 
 ### Added
 - `scripts/ssh-key-init.sh` and `scripts/set-image-password.sh` create the login
