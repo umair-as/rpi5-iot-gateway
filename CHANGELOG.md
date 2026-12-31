@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Changes on `main` after 0.8.0. The distro version is still 0.8.0.
+
+**Read this before building or updating from `main`.**
+
+- **One login policy.** SSH accepts only the `devel` key, and the serial console
+  takes the `root` and `devel` passwords. `IOTGW_DEVEL_AUTH_KEYS_FILE` is
+  required, and prod also needs both password hashes (`docs/OPERATIONS.md`).
+- **FIT signing is required and uses RSA-4096.** Replace RSA-2048 FIT keys and
+  write the card again: an OTA cannot move a device to the new key
+  (`docs/FIT_BOOT_SIGNING.md`).
+- **Prod has no administrator tools.** Diagnostic tools, the SSH client and the
+  SELinux module store are left out. Prod also has no Wi-Fi uplink.
+- **Build configuration:** `IOTGW_FIT_SIGNING` is gone, `IOTGW_ENABLE_TPM_SLB9672`
+  is now `IOTGW_ENABLE_TPM`, and `kas/uboot-prod-hardening.yml` is now
+  `kas/prod-hardening.yml`.
+
+### Added
+- `scripts/ssh-key-init.sh` and `scripts/set-image-password.sh` create the login
+  credentials.
+- `scripts/release/backup-artifacts.sh` saves and verifies images and bundles;
+  `scripts/release/prepare-prod-card.sh` prepares a prod card.
+
+### Changed
+- A new FIT key or RAUC root under an old name rebuilds the trust anchor and keyring.
+- Unused packages are removed from every image.
+
+### Removed
+- The `iotgw-ops` account and the development SSH key recipe.
+- The PKCS#11 mode of RAUC streaming; the modes are `file` and `tpm`.
+- `scripts/ota/ota-certs-sync.sh`: certificates are provisioned from the boot partition.
+- The project's own `CVE_STATUS` entries, the python3 CVE-2025-15367 patch and the
+  selinux-sandbox CVE patches. A scan can list these as open.
+
+### Fixed
+- Wi-Fi credentials from the local build configuration no longer reach prod images.
+- The first boot labels the machine-id before the journal reads it.
+
 ## [0.8.0] - 2026-12-23
 
 OTA can log in with a key that stays in the TPM, SSH is post-quantum only, and three
